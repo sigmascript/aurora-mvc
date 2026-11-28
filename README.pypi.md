@@ -2,14 +2,14 @@
 
 Aurora MVC is a lightweight Python web framework built around ASGI, routing, controllers, and straightforward project layouts. Its built-in AuroraSQL layer supports SQLite, MySQL, and PostgreSQL with explicitly reviewed schema changes.
 
-**Latest alpha:** [`1.0.0a8`](https://pypi.org/project/aurora-mvc/1.0.0a8/) · [GitHub release](https://github.com/sigmascript/aurora-mvc/releases/tag/v1.0.0a8).
+**Latest alpha:** [`1.0.0a9`](https://pypi.org/project/aurora-mvc/1.0.0a9/) · [GitHub release](https://github.com/sigmascript/aurora-mvc/releases/tag/v1.0.0a9).
 
 ## Get started
 
-Python 3.10 or newer is required. Install Alpha 8:
+Python 3.10 or newer is required. Install Alpha 9:
 
 ```bash
-python -m pip install "aurora-mvc==1.0.0a8"
+python -m pip install "aurora-mvc==1.0.0a9"
 ```
 
 Or work on the current development checkout:
@@ -23,7 +23,7 @@ aurora run
 
 Visit <http://127.0.0.1:8000/>. For a smaller project without generated controllers or views, use `aurora new my_site` instead. For reusable application components, use `--modular`.
 
-See [Getting started](https://github.com/sigmascript/aurora-mvc/blob/v1.0.0a8/docs/getting-started.md) for the full first-project walkthrough.
+See [Getting started](https://github.com/sigmascript/aurora-mvc/blob/v1.0.0a9/docs/getting-started.md) for the full first-project walkthrough.
 
 ## What you can build
 
@@ -46,22 +46,22 @@ That database must already be configured. Generating a model does not create or 
 
 The public database commands are `check`, `init`, `migrate`, `backup`, `restore`, and `history`. `check` is read-only. Initialization and migrations require the appropriate review and approval; backups are separate and optional, including before destructive changes. Aurora never creates one automatically as part of a migration.
 
-**Restore is currently disabled** on all three backends. MySQL DDL can have an uncertain outcome if a failure occurs after execution begins; inspect the physical schema and history before attempting recovery. See [Database operations](https://github.com/sigmascript/aurora-mvc/blob/v1.0.0a8/docs/database.md) before applying a migration to valued data.
+**Restore is currently disabled** on all three backends. MySQL DDL can have an uncertain outcome if a failure occurs after execution begins; inspect the physical schema and history before attempting recovery. See [Database operations](https://github.com/sigmascript/aurora-mvc/blob/v1.0.0a9/docs/database.md) before applying a migration to valued data.
 
-The development checkout also supports standalone SQLite or integrated
-SQLite/MySQL/PostgreSQL sessions. See [session configuration](https://github.com/sigmascript/aurora-mvc/blob/v1.0.0a8/docs/application-configuration.md)
-for provisioning and compatibility details. These changes are unreleased;
-the Alpha 8 installation above does not promise the newer APIs.
+Aurora supports standalone SQLite sessions or integrated SQLite, MySQL, and
+PostgreSQL sessions. See [session configuration](https://github.com/sigmascript/aurora-mvc/blob/v1.0.0a9/docs/application-configuration.md)
+for provisioning and compatibility details. Integrated session storage is
+provisioned explicitly with `aurora db init`, not at application startup.
 
 ## Documentation
 
-- [Getting started](https://github.com/sigmascript/aurora-mvc/blob/v1.0.0a8/docs/getting-started.md)
-- [Documentation index](https://github.com/sigmascript/aurora-mvc/blob/v1.0.0a8/docs/index.md)
-- [CLI commands](https://github.com/sigmascript/aurora-mvc/blob/v1.0.0a8/docs/cli.md)
-- [Database configuration and migrations](https://github.com/sigmascript/aurora-mvc/blob/v1.0.0a8/docs/database.md)
-- [Project layouts](https://github.com/sigmascript/aurora-mvc/blob/v1.0.0a8/docs/project-templates.md)
-- [Application settings](https://github.com/sigmascript/aurora-mvc/blob/v1.0.0a8/docs/application-configuration.md)
-- [Code style and contributing](https://github.com/sigmascript/aurora-mvc/blob/v1.0.0a8/docs/development/CODE_STYLE.md)
+- [Getting started](https://github.com/sigmascript/aurora-mvc/blob/v1.0.0a9/docs/getting-started.md)
+- [Documentation index](https://github.com/sigmascript/aurora-mvc/blob/v1.0.0a9/docs/index.md)
+- [CLI commands](https://github.com/sigmascript/aurora-mvc/blob/v1.0.0a9/docs/cli.md)
+- [Database configuration and migrations](https://github.com/sigmascript/aurora-mvc/blob/v1.0.0a9/docs/database.md)
+- [Project layouts](https://github.com/sigmascript/aurora-mvc/blob/v1.0.0a9/docs/project-templates.md)
+- [Application settings](https://github.com/sigmascript/aurora-mvc/blob/v1.0.0a9/docs/application-configuration.md)
+- [Code style and contributing](https://github.com/sigmascript/aurora-mvc/blob/v1.0.0a9/docs/development/CODE_STYLE.md)
 
 The complete, example-rich reference belongs on [auroramvc.com](https://auroramvc.com); the repository keeps the essential guides close to the code. For work not yet published, see the [Unreleased changelog](https://github.com/sigmascript/aurora-mvc/blob/main/changelog/UNRELEASED.md). Published version notes are available through [GitHub Releases](https://github.com/sigmascript/aurora-mvc/releases).
 

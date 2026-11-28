@@ -2,14 +2,14 @@
 
 Aurora MVC is a lightweight Python web framework built around ASGI, routing, controllers, and straightforward project layouts. Its built-in AuroraSQL layer supports SQLite, MySQL, and PostgreSQL with explicitly reviewed schema changes.
 
-**Latest alpha:** [`1.0.0a8`](https://pypi.org/project/aurora-mvc/1.0.0a8/) · [GitHub release](https://github.com/sigmascript/aurora-mvc/releases/tag/v1.0.0a8).
+**Latest alpha:** [`1.0.0a9`](https://pypi.org/project/aurora-mvc/1.0.0a9/) · [GitHub release](https://github.com/sigmascript/aurora-mvc/releases/tag/v1.0.0a9).
 
 ## Get started
 
-Python 3.10 or newer is required. Install Alpha 8:
+Python 3.10 or newer is required. Install Alpha 9:
 
 ```bash
-python -m pip install "aurora-mvc==1.0.0a8"
+python -m pip install "aurora-mvc==1.0.0a9"
 ```
 
 Or work on the current development checkout:
@@ -48,10 +48,10 @@ The public database commands are `check`, `init`, `migrate`, `backup`, `restore`
 
 **Restore is currently disabled** on all three backends. MySQL DDL can have an uncertain outcome if a failure occurs after execution begins; inspect the physical schema and history before attempting recovery. See [Database operations](docs/database.md) before applying a migration to valued data.
 
-The development checkout also supports standalone SQLite or integrated
-SQLite/MySQL/PostgreSQL sessions. See [session configuration](docs/application-configuration.md)
-for provisioning and compatibility details. These changes are unreleased;
-the Alpha 8 installation above does not promise the newer APIs.
+Aurora supports standalone SQLite sessions or integrated SQLite, MySQL, and
+PostgreSQL sessions. See [session configuration](docs/application-configuration.md)
+for provisioning and compatibility details. Integrated session storage is
+provisioned explicitly with `aurora db init`, not at application startup.
 
 ## Documentation
 

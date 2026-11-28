@@ -9,7 +9,7 @@ from aurora.view import View, view
 # Public, concise name; Application remains available for compatibility.
 Aurora = Application
 
-__version__ = "1.0.0a8"
+__version__ = "1.0.0a9"
 
 __all__ = [
     "Aurora",
