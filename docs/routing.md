@@ -77,6 +77,48 @@ The CLI `aurora controller add Notes --methods "get,post"` generates method stub
 
 For full MVC/Modular model imports, CRUD operations, form/JSON parsing and safe transaction examples, see [AuroraSQL and migrations](database.md#use-models-from-application-code).
 
+## Custom HTTP error responses
+
+Register a handler for a particular HTTP error status in `app.py`:
+
+```python
+from aurora import JSONResponse
+
+
+# Register on the app created above.
+@app.error(403)
+def forbidden(request, error):
+    return JSONResponse({"message": error.detail}, status_code=403)
+```
+
+Alternatively, reuse one handler for several statuses:
+
+```python
+def json_error(request, error):
+    return JSONResponse({"message": error.detail}, status_code=error.status_code)
+
+
+for status in (400, 401, 403, 404, 405, 409, 413, 415, 500):
+    app.add_error_handler(status, json_error)
+```
+
+Handlers receive `(request, error)` and may be synchronous or asynchronous.
+Return a supported response type, including HTML, plain text or JSON. Aurora
+preserves the original error status and required headers such as `Allow` for
+routing-generated 405 responses. An unexpected application exception reaches
+an ordinary 500 handler with sanitized detail (`Internal Server Error`), not
+the original exception message. Do not place secrets in explicit HTTP errors.
+
+For mixed HTML and API applications, choose the response format within your
+handler using an explicit application convention, such as a dedicated API path
+prefix. `api=True` on authentication guards chooses refusal behavior, not
+content type. Aurora does not automatically negotiate JSON based on POST or
+AJAX requests. Already-returned responses are not reprocessed just because
+of their status. Static-file responses, session-storage 503 responses and
+emergency 500 fallbacks can bypass these handlers. If a handler fails, Aurora
+returns a sanitized 500; clients should check the status and content type and
+handle non-JSON or failed parsing instead of assuming `response.json()` works.
+
 ## Named routes and URL generation
 
 Generate paths by route name instead of duplicating URL strings:
@@ -93,4 +135,4 @@ article_url = url_for("articles.show", slug="welcome")
 
 `url_for()` requires an active request; use `app.url_for()` outside request handling. Route parameters must match the registered placeholders exactly. Values are URL-encoded as individual path segments; empty segments, `.` or `..`, and slash or backslash characters are rejected.
 
-For locale-prefixed routes, see [Multilingual applications](multilingual.md). This guide describes the current alpha API; interfaces may evolve before a stable release.
+For locale-prefixed routes, see [Multilingual applications](multilingual.md).

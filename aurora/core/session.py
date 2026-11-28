@@ -78,7 +78,7 @@ class Session(MutableMapping):
         """Whether the session must be revoked on commit."""
         return self._invalidated
 
-    async def regenerate(self):
+    def rotate(self):
         """Request identifier rotation, preserving current session values.
 
         The session manager performs the actual secure rotation at commit.
@@ -90,9 +90,17 @@ class Session(MutableMapping):
         self._changed = True
         self._rotation_requested = True
 
-    async def invalidate(self):
+    def revoke(self):
         """Request revocation and prevent further use of this session."""
         self._data.clear()
         self._invalidated = True
         self._changed = True
         self._rotation_requested = False
+
+    async def regenerate(self):
+        """Request identifier rotation through the existing async API."""
+        self.rotate()
+
+    async def invalidate(self):
+        """Request revocation through the existing async API."""
+        self.revoke()

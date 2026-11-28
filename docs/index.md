@@ -19,6 +19,6 @@ Welcome to the Aurora MVC developer guides. Start with a project, then explore t
 ## Contribute
 
 - [Code style](development/CODE_STYLE.md) — naming, formatting, natural-language docs, and review rules
-- [Unreleased changes](../changelog/UNRELEASED.md) — what is changing before the next release
+- [Changelog](../changelog/UNRELEASED.md) — running development changes
 
 Look for the complete tutorials and API reference on [auroramvc.com](https://auroramvc.com). Past releases and their notes remain available in [GitHub Releases](https://github.com/sigmascript/aurora-mvc/releases).

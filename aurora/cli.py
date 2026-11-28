@@ -422,9 +422,9 @@ def _build_parser() -> argparse.ArgumentParser:
 
     # Database commands use explicit safety gates; check is read-only.
     db_group = sub.add_parser("db", help="Check and manage your project databases")
-    db_group.description = "Database commands: check, init, migrate, backup, restore, history."
+    db_group.description = "Inspect and manage your project's databases."
     db_group.epilog = (
-        "Normal workflow: aurora db check; aurora db init; aurora db migrate; aurora db history"
+        "Start with aurora db check. Initialize once, then review migrations as models change."
     )
     db_actions = db_group.add_subparsers(
         dest="action",
@@ -435,9 +435,13 @@ def _build_parser() -> argparse.ArgumentParser:
     # Ordinary checks use project conventions, not caller-supplied manifests.
     check = db_actions.add_parser(
         "check",
-        help="Check database setup and model changes without making changes",
+        help="Check database readiness and model changes without making changes",
+        description=(
+            "Inspect database readiness, recorded history and model differences "
+            "without writing changes."
+        ),
     )
-    check.add_argument("--database", default=None, help="Database name from your project settings")
+    check.add_argument("--database", default=None, help="Select a configured database")
     check.set_defaults(
         config="aurora_databases.json",
         models_config="aurora_models.json",
@@ -447,14 +451,19 @@ def _build_parser() -> argparse.ArgumentParser:
         explain=False,
     )
 
-    history = db_actions.add_parser("history", help="Show recorded database changes")
-    history.add_argument(
-        "--database", default=None, help="Database name from your project settings"
+    history = db_actions.add_parser(
+        "history",
+        help="Show recorded migrations or backup verification results",
+        description=(
+            "Show recorded migration history, or use --backups to list backup "
+            "artifacts and their verification status."
+        ),
     )
+    history.add_argument("--database", default=None, help="Select a configured database")
     history.add_argument(
         "--backups",
         action="store_true",
-        help="List verified backup artifacts without modifying storage",
+        help="List backup artifacts and verification results without modifying storage",
     )
     history.set_defaults(
         config="aurora_databases.json",
@@ -467,39 +476,44 @@ def _build_parser() -> argparse.ArgumentParser:
 
     backup = db_actions.add_parser(
         "backup",
-        help="Create a verified database backup without overwriting files",
+        help="Create a verified database backup",
         description=(
             "Back up the selected database to a new file. Existing backups "
-            "are never overwritten. MySQL on Windows uses a configured login-path."
+            "are never overwritten. MySQL on Windows uses a configured login-path. "
+            "The public backup command is disabled in production."
         ),
     )
-    backup.add_argument("--database", default=None, help="Database name from project settings")
-    backup.add_argument("--title", help="Optional description for the generated backup")
-    backup.add_argument("--login-path", help="MySQL authentication profile (Windows)")
+    backup.add_argument("--database", default=None, help="Select a configured database")
+    backup.add_argument("--title", help="Optional backup title")
+    backup.add_argument("--login-path", help="Configured MySQL login-path for backups on Windows")
     backup.set_defaults(config="aurora_databases.json")
 
     restore = db_actions.add_parser(
         "restore",
-        help="Restore execution is disabled (always refused)",
-        description="Restore execution is disabled for all database backends. No database files are created or modified.",
+        help="Restore a database (currently disabled)",
+        description=(
+            "Restore is currently disabled on all database backends. "
+            "No database or files are created or modified."
+        ),
     )
-    restore.add_argument("--database", default=None, help="Database name from project settings")
+    restore.add_argument("--database", default=None, help="Select a configured database")
     restore.add_argument(
         "--backup",
         required=True,
         metavar="BACKUP_ID",
-        help="Exact managed backup identifier (restore disabled)",
+        help="Exact managed backup identifier (restore currently disabled)",
     )
     restore.set_defaults(config="aurora_databases.json")
 
     init = db_actions.add_parser(
         "init",
-        help="Set up database tables for your models",
+        help="Initialize database tables and required framework storage",
         description=(
-            "Set up the tables defined by your models. "
-            "If the database is already initialized, nothing changes. "
-            "If existing tables conflict with your models, Aurora stops without making changes. "
-            "Use migrate to update existing tables."
+            "Review and initialize eligible model tables and framework storage.\n"
+            "For a verified current database, init can provision newly enabled integrated sessions.\n"
+            "Otherwise an already initialized, matching database needs no changes.\n"
+            "Conflicting or unverified schemas are refused. Use migrate for model changes.\n"
+            "Initialization is disabled in production."
         ),
         epilog=(
             "Examples:\n"
@@ -511,19 +525,19 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     init.add_argument("--approve", help=argparse.SUPPRESS)
     init.add_argument("--confirm", help="Confirm initialization with yes or y")
-    init.add_argument("--title", help="Name for this initialization")
+    init.add_argument("--title", help="Optional initialization title")
     init.add_argument("--check", action="store_true", help=argparse.SUPPRESS)
     init.set_defaults(config="aurora_databases.json")
-    init.add_argument("--database", default=None, help="Database name from your project settings")
+    init.add_argument("--database", default=None, help="Select a configured database")
     init.add_argument(
         "--model", action="append", default=[], metavar="MODULE:CLASS", help=argparse.SUPPRESS
     )
     init.set_defaults(models_config="aurora_models.json")
-    sync = db_actions.add_parser("migrate", help="Apply supported model and schema changes")
+    sync = db_actions.add_parser("migrate", help="Review and apply supported database schema changes")
     sync.add_argument(
-        "-c", "--change", dest="changes", help="JSON file describing specific schema changes"
+        "-c", "--change", dest="changes", help="JSON file describing explicit schema changes"
     )
-    sync.add_argument("--database", default=None, help="Database name from your project settings")
+    sync.add_argument("--database", default=None, help="Select a configured database")
     sync.set_defaults(
         model=None,
         config="aurora_databases.json",
@@ -551,19 +565,16 @@ def _build_parser() -> argparse.ArgumentParser:
         login_path=None,
     )
     sync.add_argument("--confirm", help="Confirm migration with yes or y")
-    sync.add_argument("--title", help="Name for this migration (optional)")
-    sync.add_argument(
-        "--reconcile-interrupted",
-        metavar="TABLE.COLUMN",
-        help="Explicit history-only recovery of one verified interrupted MySQL column addition",
-    )
+    sync.add_argument("--title", help="Optional migration title")
 
     # Keep backend-specific limitations visible without implying universal support.
     sync.description = (
-        "Update your database to match supported model changes, or use "
-        "-c/--change to provide a JSON changes file. "
-        "Aurora checks the database before making changes and asks for confirmation. "
-        "Unsupported or unsafe changes are refused."
+        "Review and apply supported schema changes based on your models "
+        "or an explicit JSON changes file. "
+        "Aurora verifies the existing database, previews changes and requires confirmation. "
+        "Destructive changes may require additional acknowledgment. "
+        "Backups are optional and separate. Unsupported or unsafe changes are refused. "
+        "Migration is disabled in production."
     )
 
     # Destructive operations remain deliberately unavailable.
@@ -831,20 +842,6 @@ def main(argv: list[str] | None = None) -> int:
         # remain internal and cannot be selected using obsolete CLI flags.
         if args.confirm not in (None, "yes", "y"):
             parser.exit(2, "aurora: --confirm accepts only yes or y.\n")
-
-        if getattr(args, "reconcile_interrupted", None):
-            if args.changes or args.title is None or not args.title.strip():
-                parser.exit(2, "aurora: Recovery requires --title and cannot use -c.\n")
-            from aurora.database.cli_migrate import run_interrupted_reconciliation
-
-            try:
-                return run_interrupted_reconciliation(args)
-            except (ValueError, RuntimeError, PermissionError):
-                parser.exit(
-                    1,
-                    "aurora: History-only reconciliation refused or incomplete. "
-                    "Inspect database schema, snapshots and history before retry.\n",
-                )
 
         if args.changes is not None:
             from aurora.database.cli_migrate import run_explicit_operations

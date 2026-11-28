@@ -16,6 +16,7 @@ For a project with three databases, set the default in `aurora_config.json` alon
 
 ```json
 {
+    "production": false,
     "application": {
         "name": "My Shop",
         "timezone": "UTC"
@@ -116,6 +117,38 @@ with transaction():
 
 An exception rolls back the transaction. A nested `connection()` scope for the same database borrows the transaction's connection without committing separately. Nested transactions and cross-database borrowing inside a transaction are not supported. Use `with connection():` for an explicitly shared non-transaction scope; caller-owned `connect()` and `.using(db)` remain available for advanced access. Database work is synchronous: in asynchronous handlers, delegate blocking database operations to a supported worker instead of running them directly on the event loop.
 
+### Handle database exceptions
+
+Use AuroraSQL's native exception groups when code must work with SQLite, MySQL
+and PostgreSQL without importing their drivers directly:
+
+```python
+from aurora.database import database_errors, integrity_errors
+from models import Notes
+
+try:
+    note = Notes.create({"title": "First note"})
+except integrity_errors():
+    # A database constraint failed; inspect the relevant constraint before
+    # choosing a specific application response.
+    raise
+except database_errors():
+    # Handle or propagate other database failures. Do not blindly retry.
+    raise
+```
+
+The helpers return tuples of native exception classes at call time. SQLite is
+always included; PyMySQL and psycopg are included when loaded. Use the calls
+directly in `except` clauses rather than caching the tuples before connecting.
+The original exceptions, traceback and driver metadata remain available.
+An integrity error is not necessarily a duplicate value; it can also be a
+foreign-key, NOT NULL or CHECK violation. Validation/configuration errors that
+are not native driver exceptions are not included. Catch outside a transaction
+block so it can perform its existing rollback handling; an uncertain commit
+must not be blindly retried. Do not expose raw database error details in HTTP
+responses. Unhandled application database failures produce a sanitized HTTP
+500, not a session-storage 503.
+
 ### MVC and Modular imports
 
 The managed model exports are package-local:
@@ -128,7 +161,7 @@ from models import Notes
 from apps.blog.models import Posts
 ```
 
-Create an application-local model using `aurora model add Posts --app blog` after creating the `blog` application. Shared models live in the project-level `models/` package; application models live under `apps/blog/models/`. Aurora maintains only the generated package exports on add/remove, preserving unrelated `__init__.py` code. A package import does not choose a database: registration in `aurora_models.json`, and the configured default or named database, determine the target. Use `aurora model add NAME --database ALIAS` where necessary. Identical names across packages may still be refused by existing model/database identity guards; different Python import paths do not override those rules.
+Create an application-local model using `aurora model add Posts --app blog` after creating the `blog` application. Shared models live in the project-level `models/` package; application models live under `apps/blog/models/`. Aurora maintains only the generated package exports on add/remove, preserving unrelated `__init__.py` code. A package import does not choose a database: registration in `aurora_models.json`, and the configured default or named database, determine the target. Use `aurora model add NAME --database NAME` where necessary. Identical names across packages may still be refused by existing model/database identity guards; different Python import paths do not override those rules.
 
 ### Requests and JSON responses
 
@@ -167,7 +200,7 @@ aurora db init --database shop
 aurora db history --database shop
 ```
 
-Initialization reviews the target and intended tables before creating an eligible new schema. It does not silently overwrite an existing one. Subsequent model changes use migrations, not another initialization:
+Initialization reviews the target and intended tables before creating an eligible new schema. It does not silently overwrite an existing one. Set `"production": false` in your local development configuration before initialization or migrations. Subsequent model changes use migrations, not another initialization:
 
 ```bash
 aurora db check --database shop
@@ -178,6 +211,34 @@ aurora db history --database shop
 Migrations are **forward-only**. Successful changes record a complete schema snapshot and a successor history entry. Aurora does not offer a public rollback command.
 
 Changes are reviewed against the selected model declarations, recorded predecessor, actual physical schema, and relevant indexes and constraints. Supported changes include selected additions, field edits, and guarded constraint or removal operations. Eligibility depends on the backend, existing data, and detected dependencies. Aurora refuses combinations or physical states it cannot verify safely.
+
+### Keep sessions in your application database
+
+For example, with the configured `shop` database above, add this to
+`aurora_config.json` alongside the other project settings:
+
+```json
+{
+    "production": false,
+    "sessions": {
+        "enabled": true,
+        "backend": "integrated",
+        "database": "shop",
+        "secure": false
+    }
+}
+```
+
+`secure: false` is for local HTTP only. On SQLite, MySQL and PostgreSQL,
+`aurora db init --database shop` provisions the reserved `__sessions__` table
+when initializing an eligible new database or enabling integrated sessions in a
+verified current database. Existing application history and records are
+preserved. A subsequent compatible migration preserves the internal table.
+Aurora does not provision integrated storage at runtime, or silently adopt an
+incompatible table. Session writes use independently owned transactions; they
+are not part of a controller's application transaction. See [session
+configuration](application-configuration.md#session-storage) for storage modes
+and [authentication and sessions](security/authentication-redirects.md) for usage.
 
 ### Deleting data on purpose
 
@@ -200,16 +261,16 @@ aurora db backup --database shop --title "Before accounting changes"
 aurora db history --database shop --backups
 ```
 
-Aurora assigns a new managed backup identifier and keeps migration backups separate from schema changes. Never put credentials in command lines or committed configuration. Native MySQL/PostgreSQL backup tooling may require additional setup.
+Aurora assigns a new managed backup identifier and keeps migration backups separate from schema changes. Never put credentials in command lines or committed configuration. The public backup command is disabled in production. Native MySQL/PostgreSQL backup tooling may require additional setup.
 
-`aurora db restore --backup BACKUP_ID` is intentionally **disabled**: the public command refuses execution on every backend. A verified backup artifact is not proof of a successful restore test.
+`aurora db restore --backup BACKUP_ID` is **currently disabled** on every backend. A verified backup artifact is not proof of a successful restore test.
 
 ## History, uncertainty, and recovery
 
 - `aurora db check` is read-only; it never approves or executes a migration.
 - Migration histories and snapshots belong to their exact configured database. Selecting another default never moves or merges them.
 - PostgreSQL supports transactional rollback for eligible reviewed DDL.
-- MySQL DDL can commit before a later history step fails. If Aurora reports an uncertain outcome, inspect the physical schema and history. **Do not blindly rerun** the migration.
+- MySQL DDL can commit before a later history step fails. If Aurora reports an uncertain outcome, inspect the physical schema and history. **Do not blindly rerun** the migration. There is no public interrupted-migration recovery flag.
 - SQLite must preserve its physical integrity, foreign keys, and verified predecessor history when changing schema.
 - Unknown schema drift, unsupported dependencies, or conflicting evidence are reasons to stop and investigate.
 

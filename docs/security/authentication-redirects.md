@@ -34,7 +34,54 @@ class Signin(Controller):
         return "Sign-in form"
 ```
 
+For guest-only API actions, add `api=True`:
+
+```python
+class Signin(Controller):
+    @login_abort("notes.index", authenticated=is_authenticated, api=True)
+    def post(self):
+        # Continue with CSRF validation and credential verification.
+        ...
+```
+
+An authenticated caller receives HTTP 409 ("Already authenticated") without
+executing the action or resolving the destination route. Anonymous callers
+execute the action normally. The default `api=False` retains the browser
+redirect behavior. API mode selects the refusal status, not the response format;
+use an existing custom HTTP error handler to return JSON when appropriate.
+
 Both decorators use named routes. When `request.locale` contains an active URL locale, the guard resolves the route using Aurora's locale-aware URL resolver. An unprefixed URL is not automatically rewritten using a preferred-language cookie.
+
+## Rotate and revoke sessions
+
+After successful credential verification and CSRF validation, rotate the
+session before storing the authenticated identity. These statements work in
+both synchronous and asynchronous controller actions:
+
+```python
+self.request.session.rotate()
+self.request.session["user_id"] = user_id
+```
+
+Rotation preserves existing session values except the old CSRF token. Obtain a
+fresh CSRF token for subsequent protected requests.
+
+For logout, use a state-changing request (such as POST) and validate CSRF before
+revoking the session:
+
+```python
+self.request.session.revoke()
+```
+
+Revocation clears the session and prevents further access to it in that request.
+Both methods record lifecycle intent without performing storage I/O. Aurora's
+session manager commits the change before sending the response; a failed commit
+returns a session-unavailable response instead of reporting successful login or
+logout. Do not manually write the session cookie.
+
+Existing async code using `await session.regenerate()` or
+`await session.invalidate()` remains supported. Do not await the new synchronous
+methods.
 
 ## Validate `next` on both GET and POST
 
@@ -64,8 +111,40 @@ The example above shows relevant statements, **not a complete controller**. Vali
 | Anonymous GET/HEAD, browser mode | Redirect to named sign-in route |
 | Anonymous state-changing request | HTTP 403 |
 | Anonymous API request with `api=True` | HTTP 401 |
-| Authenticated action protected by `login_abort` | Redirect to named destination |
+| Authenticated guest-only action, browser mode | Redirect to named destination |
+| Authenticated guest-only action, `api=True` | HTTP 409 (no redirect) |
+| Anonymous guest-only action | Execute action |
 | Invalid or duplicate `next` | Use trusted fallback |
+
+## Validate CSRF before changing state
+
+For a synchronous controller receiving a browser form:
+
+```python
+from aurora import Controller
+from aurora.security import validate_csrf
+
+
+class Logout(Controller):
+    def post(self):
+        data = self.request.form()
+        validate_csrf(self.request, data.get("csrf_token"))
+        self.request.session.revoke()
+        return {"message": "Signed out"}
+```
+
+Render the session-bound token using `csrf_token(request)` or the safe hidden
+field returned by `csrf_field(request)`. For an async controller use
+`data = await protected_form(self.request)` (import `protected_form` from
+`aurora.security`) to parse and validate the form together.
+
+`validate_csrf(request, token)` returns `True` for a valid token and raises
+`HTTPException` (403) for missing, malformed or invalid tokens. It raises 405
+on methods other than POST, PUT, PATCH and DELETE; it never returns `False` or
+creates a token during validation. Do not catch the exception and then proceed
+with the protected action. Use [custom HTTP error handlers](../routing.md#custom-http-error-responses)
+for JSON or HTML failures, or catch the exception explicitly and return a safe
+error response with its status. CSRF does not replace authorization.
 
 ## Security limitations
 

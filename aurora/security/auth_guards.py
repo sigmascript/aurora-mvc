@@ -122,11 +122,21 @@ def login_required(signin_route, *, authenticated, api=False, with_next=False):
     return decorate
 
 
-def login_abort(destination_route, *, authenticated):
-    """Redirect authenticated visitors away from an action (e.g. sign-in)."""
-    _validate(destination_route, authenticated, False)
+def login_abort(destination_route, *, authenticated, api=False):
+    """Refuse authenticated visitors at guest-only actions.
+
+    Browser mode redirects to the named destination. API mode raises HTTP 409
+    without resolving the destination. Anonymous visitors execute the action.
+    """
+    _validate(destination_route, authenticated, api)
 
     def decorate(action):
+        def denied(request):
+            if api:
+                raise HTTPException(409, "Already authenticated")
+
+            return redirect(_route_destination(request, destination_route))
+
         if inspect.iscoroutinefunction(action):
 
             @wraps(action)
@@ -138,7 +148,7 @@ def login_abort(destination_route, *, authenticated):
                     state = await state
 
                 if state:
-                    return redirect(_route_destination(request, destination_route))
+                    return denied(request)
 
                 return await action(self, *args, **kwargs)
 
@@ -156,7 +166,7 @@ def login_abort(destination_route, *, authenticated):
                 raise TypeError("Async authentication predicates require async actions")
 
             if state:
-                return redirect(_route_destination(request, destination_route))
+                return denied(request)
 
             return action(self, *args, **kwargs)
 

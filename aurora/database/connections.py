@@ -7,10 +7,34 @@ parameters rather than interpolated into statements.
 import importlib
 import json
 import sqlite3
+import sys
 from contextlib import contextmanager
 from datetime import date, datetime
 from decimal import Decimal
 from urllib.parse import unquote, urlsplit
+
+
+def _exception_types(name):
+    """Resolve classes at call time, including drivers loaded after Aurora."""
+    classes = [getattr(sqlite3, name)]
+
+    for module_name in ("pymysql", "psycopg"):
+        module = sys.modules.get(module_name)
+        exception = getattr(module, name, None)
+        if isinstance(exception, type) and issubclass(exception, Exception):
+            classes.append(exception)
+
+    return tuple(classes)
+
+
+def database_errors():
+    """Return native DB-API Error classes for SQLite and loaded supported drivers."""
+    return _exception_types("Error")
+
+
+def integrity_errors():
+    """Return native IntegrityError classes for SQLite and loaded supported drivers."""
+    return _exception_types("IntegrityError")
 
 
 def _postgres_database_identity(connection, parsed):
@@ -342,9 +366,17 @@ class Connection:
         finally:
             cursor.close()
 
-    @contextmanager
     def transaction(self):
+        """Open an explicit transaction using the existing DB-API contract."""
+        return self._transaction()
+
+    @contextmanager
+    def _transaction(self, *, immediate=False):
+        """Internal transaction variant for SQLite read-before-write operations."""
         self._ensure_open()
+
+        if immediate and self.dialect != "sqlite":
+            raise ValueError("Immediate transactions require SQLite")
 
         if self._transaction_active:
             raise RuntimeError("Nested transactions are not supported")
@@ -356,7 +388,7 @@ class Connection:
             cursor = self._raw.cursor()
 
             try:
-                cursor.execute("BEGIN")
+                cursor.execute("BEGIN IMMEDIATE" if immediate else "BEGIN")
                 started = True
             finally:
                 cursor.close()

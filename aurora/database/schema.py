@@ -127,6 +127,9 @@ def create_table_sql(model, dialect, *, models=None):
     if not isinstance(model, type) or not issubclass(model, Model) or model is Model:
         raise TypeError("Expected an AuroraSQL Model subclass")
 
+    if model.__table_name__.casefold() == "__sessions__":
+        raise ValueError("Model table name is reserved for integrated sessions")
+
     if dialect not in _SQL_TYPES:
         raise ValueError("Unsupported database dialect")
 
@@ -255,6 +258,9 @@ def validate_init_models(models, dialect="sqlite", *, allow_extended=False):
             raise TypeError("Expected AuroraSQL Model subclasses")
 
         table = model.__table_name__
+
+        if table.casefold() == "__sessions__":
+            raise ValueError("Model table name is reserved for integrated sessions")
 
         if table in tables:
             raise ValueError("Duplicate model table names")

@@ -1,7 +1,6 @@
 import asyncio
 import inspect
 import logging
-import sqlite3
 from datetime import timezone
 from types import MappingProxyType
 from urllib.parse import quote
@@ -468,7 +467,7 @@ class Application:
         except ClientDisconnect:
             # A disconnected peer cannot receive an HTTP response.
             return
-        except (SessionConflict, SessionStorageError, OSError, sqlite3.Error):
+        except (SessionConflict, SessionStorageError):
             response = Response("Session Unavailable", status_code=503)
         except HTTPException as exc:
             response = await self._http_error(request, exc.status_code, exc.detail)

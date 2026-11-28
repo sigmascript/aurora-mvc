@@ -46,7 +46,12 @@ That database must already be configured. Generating a model does not create or 
 
 The public database commands are `check`, `init`, `migrate`, `backup`, `restore`, and `history`. `check` is read-only. Initialization and migrations require the appropriate review and approval; backups are separate and optional, including before destructive changes. Aurora never creates one automatically as part of a migration.
 
-**Restore execution is disabled** on all three backends. MySQL DDL can have an uncertain outcome if a failure occurs after execution begins; inspect the physical schema and history before attempting recovery. See [Database operations](https://github.com/sigmascript/aurora-mvc/blob/v1.0.0a8/docs/database.md) before applying a migration to valued data.
+**Restore is currently disabled** on all three backends. MySQL DDL can have an uncertain outcome if a failure occurs after execution begins; inspect the physical schema and history before attempting recovery. See [Database operations](https://github.com/sigmascript/aurora-mvc/blob/v1.0.0a8/docs/database.md) before applying a migration to valued data.
+
+The development checkout also supports standalone SQLite or integrated
+SQLite/MySQL/PostgreSQL sessions. See [session configuration](https://github.com/sigmascript/aurora-mvc/blob/v1.0.0a8/docs/application-configuration.md)
+for provisioning and compatibility details. These changes are unreleased;
+the Alpha 8 installation above does not promise the newer APIs.
 
 ## Documentation
 

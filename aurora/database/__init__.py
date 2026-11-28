@@ -1,7 +1,7 @@
 """Canonical AuroraSQL database API for Aurora MVC."""
 
 from .configuration import DatabaseConfiguration, configure_databases
-from .connections import Connection, connect
+from .connections import Connection, connect, database_errors, integrity_errors
 from .async_work import run_database_work
 from .models import Column, Model, Query, column
 from .schema import create_table, create_table_sql, create_tables
@@ -47,6 +47,8 @@ __all__ = [
     "DatabaseConfiguration",
     "configure_databases",
     "run_database_work",
+    "database_errors",
+    "integrity_errors",
     "Column",
     "Model",
     "Query",

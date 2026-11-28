@@ -73,6 +73,11 @@ def _preflight(connection, models, alias, *, project_root=None):
                 plan.table for plan in plans if plan.exists and (plan.changes or plan.warnings)
             ]
             unexpected -= {"migrations", "__migrations__"}
+            if "__sessions__" in unexpected:
+                from .schema_inspection import _server_session_table
+
+                if _server_session_table(connection):
+                    unexpected.remove("__sessions__")
             if "__backups__" in unexpected:
                 from .backup_catalog import _catalog_exists
 
@@ -107,6 +112,10 @@ def _preflight(connection, models, alias, *, project_root=None):
             database_path = connection._raw.execute("PRAGMA database_list").fetchall()[0][2]
             base_dir = Path(project_root) if project_root is not None else Path.cwd()
             read_history(connection._raw, base_dir, database_path)
+            from .schema_inspection import _sqlite_session_table
+
+            if _sqlite_session_table(connection._raw):
+                unexpected.discard("__sessions__")
             unexpected -= {"migrations", "__migrations__"}
             if "__backups__" in unexpected:
                 from .cli_backup import _catalog_exists
@@ -240,6 +249,20 @@ def _sqlite_init_path(parsed, base_dir):
     return target
 
 
+def _integrated_sessions_selected(root, alias, config):
+    """Resolve the approved session alias without opening a database."""
+    from aurora.core.app_settings import load_application_settings
+
+    path = Path(root) / "aurora_config.json"
+    if not path.exists():
+        return False
+    settings = load_application_settings(path).constructor_options.get("sessions")
+    if not settings or settings.backend != "integrated":
+        return False
+    config.resolve(settings.database)
+    return settings.database == alias
+
+
 def run_init_check(args):
     """Inspect whether initialization is safe without applying schema changes."""
     config, base_dir = _load_config(args.config)
@@ -250,6 +273,7 @@ def run_init_check(args):
     parsed = urlsplit(url)
     dialect = _dialect_for_init_scheme(parsed.scheme)
     models = validate_init_models(models, dialect=dialect, allow_extended=True)
+    integrated_sessions = _integrated_sessions_selected(base_dir, args.database, config)
 
     if parsed.scheme in ("sqlite", "sqlite+pysqlite"):
         db_file = _sqlite_init_path(parsed, base_dir)
@@ -268,6 +292,10 @@ def run_init_check(args):
 
             with Connection(raw, "sqlite") as connection:
                 report = _preflight(connection, models, args.database, project_root=base_dir)
+                if integrated_sessions and report["status"] in ("EMPTY", "ALREADY_INITIALIZED"):
+                    from .schema_inspection import _sqlite_session_table
+
+                    report["integrated_sessions"] = "VERIFIED" if _sqlite_session_table(raw) else "PENDING"
     elif parsed.scheme == "postgresql+psycopg":
         with config.connect(args.database) as connection:
             report = _postgres_read_only_preflight(
@@ -276,12 +304,17 @@ def run_init_check(args):
             report["write_enabled"] = False
             report["proposal_sha256"] = (
                 _postgres_approval_digest(
-                    models, args.database, _postgres_database_identity(connection, parsed)
+                    models, args.database, _postgres_database_identity(connection, parsed),
+                    **({"integrated_sessions": True} if integrated_sessions else {}),
                 )
                 if report["status"] == "EMPTY" and not _unsafe_warnings(report)
                 else None
             )
             report["approval_sha256"] = None
+            if integrated_sessions and report["status"] in ("EMPTY", "ALREADY_INITIALIZED"):
+                from .schema_inspection import _server_session_table
+
+                report["integrated_sessions"] = "VERIFIED" if _server_session_table(connection) else "PENDING"
     else:
         # MySQL remains read-only by convention; a dedicated permission-limited
         # account is required until its own guarded preflight is implemented.
@@ -289,12 +322,18 @@ def run_init_check(args):
             report = _mysql_read_only_preflight(
                 connection, models, args.database, project_root=base_dir
             )
+            if integrated_sessions and report["status"] in ("EMPTY", "ALREADY_INITIALIZED"):
+                from .schema_inspection import _server_session_table
 
+                report["integrated_sessions"] = "VERIFIED" if _server_session_table(connection) else "PENDING"
+
+    if integrated_sessions and report["status"] == "MISSING_DATABASE":
+        report["integrated_sessions"] = "PENDING"
     print(json.dumps(report, indent=2, sort_keys=True))
     return 0 if report["status"] in ("EMPTY", "MISSING_DATABASE", "ALREADY_INITIALIZED") else 3
 
 
-def _approval_digest(models, alias, db_path):
+def _approval_digest(models, alias, db_path, *, integrated_sessions=False):
     """Bind the whole dependency-ordered schema and database identity."""
     from hashlib import sha256
 
@@ -307,10 +346,14 @@ def _approval_digest(models, alias, db_path):
             *(create_table_sql(model, "sqlite", models=models) for model in models),
         ]
     )
+    if integrated_sessions:
+        from .schema_inspection import _SQLITE_SESSION_DDL
+
+        reviewed += "\n" + _SQLITE_SESSION_DDL
     return sha256(reviewed.encode("utf-8")).hexdigest()
 
 
-def _postgres_approval_digest(models, alias, database_identity):
+def _postgres_approval_digest(models, alias, database_identity, *, integrated_sessions=False):
     """Fingerprint an ordered PostgreSQL create-only proposal without credentials.
 
     This is an advisory token, NOT permission to execute DDL. The actual
@@ -335,10 +378,14 @@ def _postgres_approval_digest(models, alias, database_identity):
         sort_keys=True,
         separators=(",", ":"),
     )
+    if integrated_sessions:
+        from .schema_inspection import _SERVER_SESSION_DDL
+
+        proposal += "\n" + _SERVER_SESSION_DDL["postgresql"]
     return sha256(proposal.encode("utf-8")).hexdigest()
 
 
-def _mysql_approval_digest(models, alias, identity):
+def _mysql_approval_digest(models, alias, identity, *, integrated_sessions=False):
     """Fingerprint the entire ordered MySQL CREATE-only proposal."""
     from hashlib import sha256
 
@@ -354,6 +401,10 @@ def _mysql_approval_digest(models, alias, identity):
         sort_keys=True,
         separators=(",", ":"),
     )
+    if integrated_sessions:
+        from .schema_inspection import _SERVER_SESSION_DDL
+
+        proposal += "\n" + _SERVER_SESSION_DDL["mysql"]
     return sha256(proposal.encode("utf-8")).hexdigest()
 
 
@@ -513,7 +564,7 @@ def _unsafe_warnings(report):
     ]
 
 
-def _server_initial_decision(args, report, digest, models, dialect):
+def _server_initial_decision(args, report, digest, models, dialect, *, integrated_sessions=False):
     """Review a server initialization interactively or retain explicit automation."""
     import sys
 
@@ -547,6 +598,8 @@ def _server_initial_decision(args, report, digest, models, dialect):
 
         for model in models:
             print(f"  create table: {model.__table_name__}")
+        if integrated_sessions:
+            print("  create internal table: __sessions__")
 
         if input("Initialize this database? [y/N]: ").strip().lower() != "y":
             print("Initialization cancelled; no database changes made.")
@@ -584,8 +637,10 @@ def run_init_apply(args):
             dialect="mysql" if scheme.startswith("mysql") else "postgresql",
             allow_extended=True,
         )
+        integrated = _integrated_sessions_selected(Path(args.config).resolve().parent, args.database, config)
         created = provision_database(
-            url, models, alias=args.database, confirm=getattr(args, "confirm", None)
+            url, models, alias=args.database, confirm=getattr(args, "confirm", None),
+            **({"integrated_sessions": True} if integrated else {}),
         )
         if not created:
             return 0
@@ -606,6 +661,32 @@ def run_init_apply(args):
             ) from failure
 
 
+def _recheck_session_configuration(args, root, url):
+    from aurora.core.project_policy import project_is_production
+
+    config, _ = _load_config(args.config)
+    if (project_is_production(root) or config.resolve(args.database) != url
+        or not _integrated_sessions_selected(root, args.database, config)):
+        raise RuntimeError("Session provisioning configuration changed after approval")
+
+
+def _enable_server_sessions(args, connection, models, root, url, parsed, identity):
+    import sys
+
+    from .initialization import provision_server_sessions
+
+    if args.approve is not None or args.confirm not in (None, "yes", "y"):
+        raise ValueError("Enable-later session provisioning requires --confirm yes or interactive confirmation")
+    print(f"Database: {args.database} ({connection.dialect}) — create verified internal table __sessions__")
+    if args.confirm is None and (not sys.stdin.isatty() or input("Provision integrated sessions? [y/N]: ").strip().lower() not in ("y", "yes")):
+        print("Session provisioning not approved; no changes made.")
+        return 0
+    _recheck_session_configuration(args, root, url)
+    created = provision_server_sessions(connection, root, args.database, models, parsed=parsed, expected_identity=identity, confirm=True)
+    print("Integrated session table provisioned." if created else "Integrated session table already verified; no changes made.")
+    return 0
+
+
 def _run_init_apply_existing(args):
     """Initialize a verified existing database using the original guarded path."""
     config, base_dir = _load_config(args.config)
@@ -614,24 +695,33 @@ def _run_init_apply_existing(args):
 
     url = config.resolve(args.database)
     parsed = urlsplit(url)
+    integrated_sessions = _integrated_sessions_selected(base_dir, args.database, config)
 
     if parsed.scheme == "postgresql+psycopg":
         models = validate_init_models(models, dialect="postgresql", allow_extended=True)
 
         with config.connect(args.database) as connection:
             identity = _postgres_database_identity(connection, parsed)
-            digest = _postgres_approval_digest(models, args.database, identity)
+            digest = (_postgres_approval_digest(models, args.database, identity, integrated_sessions=True)
+                      if integrated_sessions else _postgres_approval_digest(models, args.database, identity))
 
             report = _postgres_read_only_preflight(
                 connection, models, args.database, project_root=base_dir
             )
-            decision, result = _server_initial_decision(args, report, digest, models, "PostgreSQL")
+            if integrated_sessions and report["status"] == "ALREADY_INITIALIZED":
+                from .schema_inspection import _server_session_table
+                if not _server_session_table(connection):
+                    return _enable_server_sessions(args, connection, models, base_dir, url, parsed, identity)
+            decision, result = (_server_initial_decision(args, report, digest, models, "PostgreSQL", integrated_sessions=True)
+                                if integrated_sessions else _server_initial_decision(args, report, digest, models, "PostgreSQL"))
 
             if decision is None:
                 return result
 
             from .initialization import execute_server_forward_init
 
+            if integrated_sessions:
+                _recheck_session_configuration(args, base_dir, url)
             snapshot = execute_server_forward_init(
                 connection,
                 models,
@@ -642,6 +732,7 @@ def _run_init_apply_existing(args):
                 expected_identity=identity,
                 parsed=parsed,
                 title=decision[1],
+                **({"integrated_sessions": True} if integrated_sessions else {}),
             )
 
         print(f"Initialized database: {args.database} (PostgreSQL).")
@@ -656,18 +747,26 @@ def _run_init_apply_existing(args):
 
         with config.connect(args.database) as connection:
             identity = _mysql_database_identity(connection, parsed)
-            digest = _mysql_approval_digest(models, args.database, identity)
+            digest = (_mysql_approval_digest(models, args.database, identity, integrated_sessions=True)
+                      if integrated_sessions else _mysql_approval_digest(models, args.database, identity))
 
             report = _mysql_read_only_preflight(
                 connection, models, args.database, project_root=base_dir
             )
-            decision, result = _server_initial_decision(args, report, digest, models, "MySQL")
+            if integrated_sessions and report["status"] == "ALREADY_INITIALIZED":
+                from .schema_inspection import _server_session_table
+                if not _server_session_table(connection):
+                    return _enable_server_sessions(args, connection, models, base_dir, url, parsed, identity)
+            decision, result = (_server_initial_decision(args, report, digest, models, "MySQL", integrated_sessions=True)
+                                if integrated_sessions else _server_initial_decision(args, report, digest, models, "MySQL"))
 
             if decision is None:
                 return result
 
             from .initialization import execute_server_forward_init
 
+            if integrated_sessions:
+                _recheck_session_configuration(args, base_dir, url)
             snapshot = execute_server_forward_init(
                 connection,
                 models,
@@ -678,6 +777,7 @@ def _run_init_apply_existing(args):
                 expected_identity=identity,
                 parsed=parsed,
                 title=decision[1],
+                **({"integrated_sessions": True} if integrated_sessions else {}),
             )
 
         print(f"Initialized database: {args.database} (MySQL).")
@@ -694,7 +794,7 @@ def _run_init_apply_existing(args):
 
     db_file = _sqlite_init_path(parsed, base_dir)
 
-    digest = _approval_digest(models, args.database, db_file)
+    digest = _approval_digest(models, args.database, db_file, integrated_sessions=integrated_sessions)
     confirm_value = getattr(args, "confirm", None)
     simple_confirm = args.approve is None and confirm_value in ("yes", "y")
     interactive = args.approve is None and confirm_value is None
@@ -720,6 +820,33 @@ def _run_init_apply_existing(args):
             "sqlite",
         ) as checked:
             preflight = _preflight(checked, models, args.database, project_root=base_dir)
+            from .schema_inspection import _sqlite_session_table
+
+            provision_sessions = (
+                integrated_sessions and preflight["status"] == "ALREADY_INITIALIZED"
+                and not _sqlite_session_table(checked._raw)
+            )
+
+        if provision_sessions:
+            import sys
+
+            if not (interactive or simple_confirm):
+                raise ValueError("Enable-later session provisioning requires --confirm yes or interactive confirmation")
+            print(f"Database: {args.database} (SQLite) — create verified internal table __sessions__")
+            if interactive and (not sys.stdin.isatty() or input("Provision integrated sessions? [y/N]: ").strip().lower() not in ("y", "yes")):
+                print("Session provisioning not approved; no changes made.")
+                return 0
+            current_config, _ = _load_config(args.config)
+            if current_config.resolve(args.database) != url or not _integrated_sessions_selected(base_dir, args.database, current_config):
+                raise RuntimeError("Session provisioning configuration changed after approval")
+            from contextlib import closing
+
+            from .initialization import sqlite_provision_sessions
+
+            with closing(sqlite3.connect(db_file.as_uri() + "?mode=rw", uri=True, isolation_level=None)) as raw:
+                created = sqlite_provision_sessions(raw, base_dir, db_file, models, confirm=True)
+            print("Integrated session table provisioned." if created else "Integrated session table already verified; no changes made.")
+            return 0
 
         if preflight["status"] == "ALREADY_INITIALIZED":
             if args.approve is not None or (args.confirm is not None and not simple_confirm):
@@ -756,6 +883,8 @@ def _run_init_apply_existing(args):
 
             for model in models:
                 print(f"  create table: {model.__table_name__}")
+            if integrated_sessions:
+                print("  create internal table: __sessions__")
 
             if input("Initialize this database? [y/N]: ").strip().lower() != "y":
                 print("Initialization cancelled; no database changes made.")
@@ -809,6 +938,13 @@ def _run_init_apply_existing(args):
     from .snapshots import prepare_schema_record
 
     prepare_schema_record(base_dir, db_file, models)
+    if integrated_sessions:
+        from aurora.core.project_policy import project_is_production
+
+        current_config, _ = _load_config(args.config)
+        if (project_is_production(base_dir) or current_config.resolve(args.database) != url
+            or not _integrated_sessions_selected(base_dir, args.database, current_config)):
+            raise RuntimeError("Session initialization configuration changed after approval")
 
     if create_file:
         # Exclusive creation happens only after the human confirms both path
@@ -828,7 +964,10 @@ def _run_init_apply_existing(args):
 
         # A fresh project must use the approved single-table history; old
         # databases remain on their verified compatibility path.
-        record = initialize(connection._raw, base_dir, db_file, models, title)
+        record = initialize(
+            connection._raw, base_dir, db_file, models, title,
+            integrated_sessions=integrated_sessions,
+        )
 
     print(f"Initialized {len(models)} table(s) in {db_file.name}.")
     print(f"Schema snapshot: {record}")
@@ -920,7 +1059,7 @@ def _same_connection_bootstrap(application_url):
     return urlunsplit((app.scheme, app.netloc, "/" + bootstrap, "", "")), name, bootstrap
 
 
-def provision_database(application_url, models, *, alias, confirm):
+def provision_database(application_url, models, *, alias, confirm, integrated_sessions=False):
     """Create the target once after a proven missing-db error; never retry uncertain DDL.
 
     Returns only after the target is created. Schema initialization is separately
@@ -956,6 +1095,8 @@ def provision_database(application_url, models, *, alias, confirm):
         print(f"  create database: {name}")
         for model in models:
             print(f"  then initialize table: {model.__table_name__}")
+        if integrated_sessions:
+            print("  then initialize internal table: __sessions__")
         print("  Aurora will verify database creation before initializing its schema.")
         if (
             confirm is None

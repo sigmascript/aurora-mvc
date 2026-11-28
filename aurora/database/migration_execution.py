@@ -795,7 +795,11 @@ class SQLiteAdditiveResult:
 
 
 def _objects(conn, *, native=False):
+    from .schema_inspection import _sqlite_session_table
+
     allowed = {_TABLE}
+    if _sqlite_session_table(conn):
+        allowed.add("__sessions__")
 
     if native:
         allowed.update({"aurorasql_schema_history", "aurorasql_migration_timeline"})

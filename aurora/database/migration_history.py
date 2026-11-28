@@ -1374,6 +1374,9 @@ def sqlite_has_forward_history(raw):
 
 
 def _sqlite_physical(raw):
+    from .schema_inspection import _sqlite_session_table
+
+    sessions = _sqlite_session_table(raw)
     return [
         {"type": kind, "name": name, "table": table, "sql": sql}
         for kind, name, table, sql in raw.execute(
@@ -1382,6 +1385,7 @@ def _sqlite_physical(raw):
         )
         if name not in _SQLITE_OLD
         and name not in (SQLITE_TABLE, SQLITE_LEGACY_TABLE, SQLITE_BACKUP_TABLE)
+        and not (sessions and name == "__sessions__")
     ]
 
 

@@ -13,6 +13,11 @@ Changes accepted after `1.0.0a8` belong here until the next version is prepared.
 
 - Accept one positional mapping in `Model.create({...})` and `Model.using(connection).create({...})`; return native dictionaries.
 
+- Add `database_errors()` and `integrity_errors()` for portable native-driver exception handling without wrapping driver exceptions.
+- Add synchronous `session.rotate()` and `session.revoke()` while retaining the async lifecycle methods.
+- Support `login_abort(..., api=True)` for guest-only endpoints with HTTP 409 refusal.
+- Support integrated SQLite, MySQL and PostgreSQL sessions in a verified `__sessions__` table, provisioned through `aurora db init`; preserve standalone sessions and independent session transactions.
+
 ## Changed
 
 - Explain MVC/Modular model imports, ordinary CRUD, form/JSON request handling, controller HTTP verbs, and connection/transaction usage in the existing public guides.
@@ -26,6 +31,8 @@ Changes accepted after `1.0.0a8` belong here until the next version is prepared.
 - Support reviewed SQLite and PostgreSQL atomic mixed table transitions; MySQL creates replacement tables before the reviewed removal and reports uncertain partial DDL without automatic retry.
 - Allow reviewed removal of child tables with outgoing foreign keys when surviving tables have no dependent references; retain destructive confirmations and integrity checks.
 
+- Clarify all six database command help pages and document session provisioning, CSRF, custom HTTP errors, production settings and configuration restart requirements.
+
 ## Fixed
 
 - Explain ineligible repeated SQLite initialization and direct ready databases to `aurora db init` without changing database state.
@@ -36,6 +43,9 @@ Changes accepted after `1.0.0a8` belong here until the next version is prepared.
 
 - Allow reviewed SQLite parent-table UNIQUE changes when incoming foreign keys reference unchanged columns, preserving child data and forward history.
 
+- Return sanitized HTTP 500 for unhandled application database and filesystem failures while keeping genuine session-storage failures fail-closed with HTTP 503.
+
 ## Removed or retired
 
 - Retire the unused `Application(environment=...)` option and the redundant `AURORA_ENV` operational switch; project-local `production` now protects CLI and database modifications.
+- Remove the exceptional `--reconcile-interrupted` migration flag from the public CLI; retain internal verified recovery safeguards and refusal of uncertain migration retries.

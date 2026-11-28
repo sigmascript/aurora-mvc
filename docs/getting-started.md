@@ -22,7 +22,7 @@ cd hello_app
 aurora run
 ```
 
-Open <http://127.0.0.1:8000/> and stop the server with Ctrl+C. Run `aurora run --no-reload` if you don't want automatic reloads.
+Open <http://127.0.0.1:8000/> and stop the server with Ctrl+C. Run `aurora run --no-reload` if you don't want automatic reloads. After editing project configuration or relevant environment variables, stop and restart the server.
 
 You can also create a minimal ASGI project without controllers and templates, or a modular MVC project with separate application components:
 
@@ -42,7 +42,7 @@ aurora db init
 aurora db history
 ```
 
-The generated MVC database is named `data` and uses `data.sqlite3`. `init` shows its intended work and asks for approval. Running it again on an initialized database should not create another initial migration.
+The generated MVC database is named `data` and uses `data.sqlite3`. `init` shows its intended work and asks for approval. Running it again on a verified initialized database does not create another initial migration; if integrated sessions were enabled later, it can provision the required internal table. Generated starters are development projects; schema-changing commands require `"production": false`.
 
 When your project has more than one configured database, you can select one for a generated model:
 

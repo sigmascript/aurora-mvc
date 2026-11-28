@@ -91,11 +91,7 @@ def _read_document(source):
 
 
 def _session_options(document, source):
-    """Validate explicit standalone session storage without provisioning it.
-
-    Database-alias-backed sessions are intentionally deferred until F06/F08
-    can provide a real backend and guarded table provisioning.
-    """
+    """Validate explicit session storage without provisioning it."""
     if "sessions" not in document:
         return {}
 
@@ -107,6 +103,7 @@ def _session_options(document, source):
         "enabled",
         "backend",
         "path",
+        "database",
         "cookie_name",
         "lifetime",
         "secure",
@@ -122,25 +119,33 @@ def _session_options(document, source):
             raise ValueError("Disabled sessions cannot specify storage or cookie options")
         return {"sessions": False}
 
-    if config.get("backend", "standalone") != "standalone":
-        raise ValueError(
-            "Only standalone SQLite sessions are supported; database-alias sessions await F06/F08"
-        )
-    filename = config.get("path")
-    if not isinstance(filename, str) or not re.fullmatch(
-        r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.sqlite3?", filename
-    ):
-        raise ValueError("sessions.path must be a safe project-local .sqlite or .sqlite3 filename")
-    if filename.startswith(".") or ".." in filename:
-        raise ValueError("sessions.path must not contain traversal or hidden components")
-    path = Path(source).resolve().parent / filename
-    if path.is_symlink() or (path.exists() and not path.is_file()):
-        raise ValueError("Session storage must not be a symlink or non-file path")
-
+    backend = config.get("backend", "standalone")
     fields = {"cookie_name", "lifetime", "secure", "samesite", "max_data_bytes"}
     kwargs = {key: config[key] for key in fields if key in config}
+    root = Path(source).resolve().parent
+    if backend == "standalone":
+        if "database" in config:
+            raise ValueError("Standalone sessions cannot specify database")
+        filename = config.get("path")
+        if not isinstance(filename, str) or not re.fullmatch(
+            r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.sqlite3?", filename
+        ):
+            raise ValueError("sessions.path must be a safe project-local .sqlite or .sqlite3 filename")
+        if filename.startswith(".") or ".." in filename:
+            raise ValueError("sessions.path must not contain traversal or hidden components")
+        path = root / filename
+        if path.is_symlink() or (path.exists() and not path.is_file()):
+            raise ValueError("Session storage must not be a symlink or non-file path")
+        kwargs["database_path"] = str(path)
+    elif backend == "integrated":
+        if "path" in config:
+            raise ValueError("Integrated sessions cannot specify path")
+        kwargs.update(database_path=None, backend=backend, database=config.get("database"), _project_root=root)
+    else:
+        raise ValueError("sessions.backend must be standalone or integrated")
+
     try:
-        session_settings = SessionSettings(database_path=str(path), **kwargs)
+        session_settings = SessionSettings(**kwargs)
     except (TypeError, ValueError) as error:
         raise ValueError("Invalid sessions settings: " + str(error)) from error
     return {"sessions": session_settings}

@@ -64,7 +64,7 @@ def _write_snapshot(connection, root, alias, models, title):
     raise RuntimeError("No available server snapshot filename")
 
 
-def _initialize_locked(connection, models, root, alias, title):
+def _initialize_locked(connection, models, root, alias, title, *, integrated_sessions=False):
     """Require caller-held PostgreSQL transaction or MySQL migration lock."""
     from .cli_init import _preflight, _unsafe_warnings
     from .schema_inspection import verify_server_declared_schema
@@ -89,6 +89,12 @@ def _initialize_locked(connection, models, root, alias, title):
         for model in models:
             connection.execute_write(create_table_sql(model, connection.dialect, models=models))
 
+        if integrated_sessions:
+            from .schema_inspection import _SERVER_SESSION_DDL, _server_session_table
+
+            connection.execute_write(_SERVER_SESSION_DDL[connection.dialect])
+            if not _server_session_table(connection):
+                raise RuntimeError("Integrated session schema could not be verified")
         verify_server_declared_schema(
             connection, models, history_tables={TABLE}, allow_extended=True
         )
@@ -136,6 +142,7 @@ def execute_server_forward_init(
     expected_identity,
     parsed,
     title="Initial migration",
+    integrated_sessions=False,
 ):
     """Execute a fresh, explicitly approved schema; fail closed on uncertainty.
 
@@ -188,19 +195,27 @@ def execute_server_forward_init(
             identity = identity_fn(connection, parsed)
             if (
                 identity != expected_identity
-                or digest_fn(ordered, alias, identity) != expected_approval
+                or (digest_fn(ordered, alias, identity, integrated_sessions=True)
+                    if integrated_sessions else digest_fn(ordered, alias, identity)) != expected_approval
             ):
                 raise RuntimeError("Server identity or reviewed schema changed")
-            snapshot_path = _initialize_locked(connection, ordered, root, alias, title)
+            if integrated_sessions:
+                snapshot_path = _initialize_locked(connection, ordered, root, alias, title, integrated_sessions=True)
+            else:
+                snapshot_path = _initialize_locked(connection, ordered, root, alias, title)
     else:
         with migration_lock(connection):
             identity = identity_fn(connection, parsed)
             if (
                 identity != expected_identity
-                or digest_fn(ordered, alias, identity) != expected_approval
+                or (digest_fn(ordered, alias, identity, integrated_sessions=True)
+                    if integrated_sessions else digest_fn(ordered, alias, identity)) != expected_approval
             ):
                 raise RuntimeError("Server identity or reviewed schema changed")
-            snapshot_path = _initialize_locked(connection, ordered, root, alias, title)
+            if integrated_sessions:
+                snapshot_path = _initialize_locked(connection, ordered, root, alias, title, integrated_sessions=True)
+            else:
+                snapshot_path = _initialize_locked(connection, ordered, root, alias, title)
     return snapshot_path
 
 
@@ -372,7 +387,7 @@ def reconcile_interrupted_addition(
 
 
 # SQLite forward-history ownership (R4.15).
-def sqlite_initialize(raw, root, db_file, models, title):
+def sqlite_initialize(raw, root, db_file, models, title, *, integrated_sessions=False):
     """Create a complete fresh schema and its first history record atomically."""
     from .constraints import matches_models_with_indexes
     from .migration_history import (
@@ -402,6 +417,7 @@ def sqlite_initialize(raw, root, db_file, models, title):
     )
     if any(
         m.__table_name__ in (TABLE, LEGACY_TABLE, BACKUP_TABLE) or m.__table_name__ in _OLD
+        or m.__table_name__.casefold() == "__sessions__"
         for m in models
     ):
         raise ValueError("A model table name is reserved for Aurora migration history")
@@ -418,6 +434,12 @@ def sqlite_initialize(raw, root, db_file, models, title):
         raw.execute(DDL)
         for model in models:
             raw.execute(create_table_sql(model, "sqlite", models=models))
+        if integrated_sessions:
+            from .schema_inspection import _SQLITE_SESSION_DDL, _sqlite_session_table
+
+            raw.execute(_SQLITE_SESSION_DDL)
+            if not _sqlite_session_table(raw):
+                raise RuntimeError("Integrated session schema could not be verified")
         matches_models_with_indexes(raw, models)
         if raw.execute("PRAGMA foreign_key_check").fetchall():
             raise ValueError("Rename would leave invalid foreign-key references")
@@ -429,3 +451,91 @@ def sqlite_initialize(raw, root, db_file, models, title):
             path.unlink(missing_ok=True)
         raise
     return path
+
+
+def sqlite_provision_sessions(raw, root, db_file, models, *, confirm=False):
+    """Add the internal store to verified forward history under one write lock.
+
+    Existing application snapshots are not modified. Caller must select and
+    explicitly approve the configured database; no implicit file creation.
+    """
+    from pathlib import Path
+
+    from .constraints import matches_models_with_indexes
+    from .migration_history import sqlite_read_history
+    from .schema_inspection import _SQLITE_SESSION_DDL, _sqlite_session_table
+    from .snapshots import schema_snapshot
+
+    if confirm is not True or project_is_production(root):
+        raise PermissionError("Integrated session provisioning requires development approval")
+    if raw.in_transaction:
+        raise RuntimeError("Provisioning requires an independent SQLite connection")
+    actual = raw.execute("PRAGMA database_list").fetchall()[0][2]
+    if not actual or Path(actual).resolve() != Path(db_file).resolve():
+        raise RuntimeError("SQLite provisioning target differs from the selected database")
+    if any(model.__table_name__.casefold() == "__sessions__" for model in models):
+        raise ValueError("Model table name is reserved for integrated sessions")
+    raw.execute("PRAGMA foreign_keys=ON")
+    if raw.execute("PRAGMA foreign_keys").fetchone() != (1,):
+        raise RuntimeError("SQLite foreign keys must be enabled")
+    try:
+        raw.execute("BEGIN IMMEDIATE")
+        records, previous = sqlite_read_history(raw, root, db_file)
+        if previous["models"] != schema_snapshot(*models, dialect="sqlite", allow_v2=True)["tables"]:
+            raise RuntimeError("Application models differ from verified migration history")
+        matches_models_with_indexes(raw, models)
+        if _sqlite_session_table(raw):
+            raw.rollback()
+            return False
+        raw.execute(_SQLITE_SESSION_DDL)
+        if not _sqlite_session_table(raw):
+            raise RuntimeError("Integrated session schema could not be verified")
+        if sqlite_read_history(raw, root, db_file) != (records, previous):
+            raise RuntimeError("Application history changed during session provisioning")
+        raw.commit()
+    except BaseException:
+        raw.rollback()
+        raise
+    return True
+
+
+def provision_server_sessions(connection, root, alias, models, *, parsed, expected_identity, confirm=False):
+    """Provision a verified internal store without rewriting application history."""
+    from .cli_init import _preflight, _unsafe_warnings
+    from .connections import _mysql_database_identity, _postgres_database_identity
+    from .schema_inspection import _SERVER_SESSION_DDL, _server_session_table
+
+    if confirm is not True or project_is_production(root):
+        raise PermissionError("Integrated session provisioning requires development approval")
+    dialect = connection.dialect
+    if dialect not in _SERVER_SESSION_DDL:
+        raise ValueError("Unsupported server session backend")
+    identify = _mysql_database_identity if dialect == "mysql" else _postgres_database_identity
+
+    def provision_locked():
+        if identify(connection, parsed) != expected_identity:
+            raise RuntimeError("Server session provisioning identity changed")
+        report = _preflight(connection, models, alias, project_root=root)
+        if report["status"] != "ALREADY_INITIALIZED" or _unsafe_warnings(report):
+            raise RuntimeError("Integrated sessions require verified current application history")
+        if _server_session_table(connection):
+            return False
+        original = read_history(connection, root, alias)
+        try:
+            connection.execute_write(_SERVER_SESSION_DDL[dialect])
+            if not _server_session_table(connection) or read_history(connection, root, alias) != original:
+                raise RuntimeError("Session schema or application history verification failed")
+        except Exception as error:
+            if dialect == "mysql":
+                raise RuntimeError("MySQL session provisioning outcome uncertain; inspect before retrying") from error
+            raise
+        return True
+
+    if dialect == "postgresql":
+        with connection.transaction():
+            row = connection.fetch_first("SELECT pg_try_advisory_xact_lock(:key) AS acquired", {"key": _PG_LOCK_KEY})
+            if not row or row["acquired"] is not True:
+                raise RuntimeError("PostgreSQL migration lock unavailable")
+            return provision_locked()
+    with migration_lock(connection):
+        return provision_locked()

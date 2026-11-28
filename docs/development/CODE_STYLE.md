@@ -1,6 +1,6 @@
 # Aurora MVC — Code Style and Commenting Policy
 
-Status: **mandatory for every new or modified source and test file**. Existing files will be audited in a separate behavior-preserving maintainability milestone; this is not a claim that all files already comply.
+Status: **mandatory for every new or modified source and test file**. Review existing code through separate, behavior-preserving changes; this policy does not imply that every existing file already complies.
 
 ## Philosophy
 
@@ -51,10 +51,13 @@ short explanations, and real commands or complete examples where they help. Spea
 directly and say what works, what does not, and what to do next. Avoid bureaucratic,
 robotic, repetitive, or promotional phrasing. Don't narrate milestones in a user guide.
 
-Review examples against the actual source. Label unreleased functionality clearly;
-never imply that a feature is available in the last published package just because
-it works in the development checkout. Keep private engineering checkpoints out of
-public documentation.
+Review examples against the actual source. Public guides under `docs/` describe
+implemented functionality, configuration, usage and actual limitations. Avoid
+release numbers, temporary milestone or checkpoint descriptions, and speculative
+future functionality. Keep release-specific availability and development status in
+the root README, its generated PyPI counterpart, and the changelog. Keep private
+engineering records out of public documentation. Never imply that unreleased
+functionality is available in a published package.
 
 ## Changelog and release notes
 
@@ -63,9 +66,3 @@ with a concise bullet. Make this part of the code-review and commit checklist;
 when no entry is needed, explain why in the review. The release maintainer checks
 the list against the shipping code, creates the published version's changelog,
 and writes GitHub release notes from verified changes. No retrospective guessing.
-
-## Current status
-
-The wider source/test readability audit and retirement of historical modules are
-separate reviewed cleanup work. The existence of this policy does not mean every
-file already meets it.
