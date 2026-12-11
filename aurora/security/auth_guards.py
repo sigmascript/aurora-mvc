@@ -74,10 +74,16 @@ def login_required(signin_route, *, authenticated, api=False, with_next=False):
             destination = _route_destination(request, signin_route)
 
             if with_next:
-                original = request.path
+                try:
+                    query = request.query_string
+                except UnicodeDecodeError:
+                    original = "/"
+                else:
+                    original = request.path
 
-                if request.query_string:
-                    original += "?" + request.query_string
+                    if query:
+                        original += "?" + query
+
                 # Invalid or ambiguous paths never reach the Location header.
                 original = safe_next(original, "/")
                 destination = append_next(destination, original)

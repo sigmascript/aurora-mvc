@@ -62,6 +62,22 @@ def test_csrf_token_is_session_bound_and_validation_does_not_create_one():
     assert safe_method.value.status_code == 405
 
 
+@pytest.mark.parametrize(
+    ("expected", "submitted"),
+    [("", ""), ("é", "ascii"), ("x" * 257, "x" * 257), (123, "123")],
+)
+def test_csrf_validation_refuses_malformed_stored_token(expected, submitted):
+    req = request()
+    req._session = Session({"_aurora_csrf_token": expected})
+
+    with pytest.raises(HTTPException) as rejected:
+        validate_csrf(req, submitted)
+
+    assert rejected.value.status_code == 403
+    assert not req.session.changed
+    assert req.session.get("_aurora_csrf_token") == expected
+
+
 def test_protected_form_and_session_rotation():
     async def journey():
         first = request()
@@ -91,9 +107,10 @@ def test_password_hashing_refuses_wrong_and_malformed_values():
     assert verify_password("a secure example passphrase", stored)
     assert not verify_password("wrong", stored)
     assert stored != hash_password("a secure example passphrase")
-    for invalid in ("", "x" * 129, None, b"bytes"):
+    for invalid in ("", "x" * 129, None, b"bytes", "\ud800"):
         with pytest.raises(ValueError):
             hash_password(invalid)
+    assert not verify_password("\ud800", stored)
     for malformed in (None, "", "plaintext", "scrypt$999999999$8$1$ab$cd", "x" * 100000):
         assert not verify_password("a secure example passphrase", malformed)
 

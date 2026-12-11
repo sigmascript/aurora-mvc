@@ -85,6 +85,8 @@ def test_expiry_and_bounded_cleanup(storage):
     with patch("aurora.security.sessions.time.time", return_value=100):
         expired = [store.commit(None, None, {}, lifetime=10) for _ in range(3)]
         active = store.commit(None, None, {"user": 1}, lifetime=60)
+    with patch("aurora.security.sessions.time.time", return_value=105):
+        store.commit(expired[0], 1, {"updated": True}, lifetime=60)
     with patch("aurora.security.sessions.time.time", return_value=110):
         assert store.load(expired[0]) is None
         with pytest.raises(SessionConflict):

@@ -17,7 +17,15 @@ _MAX_MEMORY = 256 * 1024 * 1024
 
 
 def _valid_password(password):
-    return isinstance(password, str) and 1 <= len(password) <= MAX_PASSWORD_LENGTH
+    if not isinstance(password, str) or not 1 <= len(password) <= MAX_PASSWORD_LENGTH:
+        return False
+
+    try:
+        password.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+
+    return True
 
 
 def _derive(password, salt):

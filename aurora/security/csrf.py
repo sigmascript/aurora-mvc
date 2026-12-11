@@ -43,7 +43,11 @@ def validate_csrf(request, token):
 
     if (
         not isinstance(expected, str)
+        or not expected
+        or len(expected) > 256
+        or not expected.isascii()
         or not isinstance(token, str)
+        or not token
         or len(token) > 256
         or not token.isascii()
         or not secrets.compare_digest(expected, token)

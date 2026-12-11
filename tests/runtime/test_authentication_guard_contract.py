@@ -52,6 +52,10 @@ def test_browser_redirects_and_authorized_action(routes):
     assert response.headers["Location"] == "/signin?next=%2Fprivate%3Fpage%3D2"
     assert Private(_request(authenticated=True)).get() == "private"
 
+    malformed = Private(_request(query=b"\xff")).get()
+    assert malformed.status_code == 303
+    assert malformed.headers["Location"] == "/signin?next=%2F"
+
 
 def test_mutating_methods_and_api_fail_closed(routes):
     for method in ("POST", "PUT", "PATCH", "DELETE"):
