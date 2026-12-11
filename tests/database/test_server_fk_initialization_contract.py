@@ -43,7 +43,7 @@ def test_server_snapshot_records_verified_fk_evidence(tmp_path, monkeypatch, dia
         {"table": "fk_child", "foreign_keys": [["parent_id", "fk_parent", "id"]]},
         {"table": "fk_parent", "foreign_keys": []},
     ]
-    monkeypatch.setattr(initialization, "_physical", lambda _: observed)
+    monkeypatch.setattr(schema_inspection, "_physical", lambda _: observed)
     path = initialization._write_snapshot(
         SimpleNamespace(dialect=dialect), tmp_path, "default", (Parent, Child), "Initial"
     )

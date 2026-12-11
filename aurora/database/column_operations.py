@@ -4,24 +4,21 @@ MySQL uncertain-DDL recovery and PostgreSQL transactional checks remain
 backend-specific; the shared module does not loosen migration safeguards.
 """
 
-import os
-from datetime import datetime, timezone
 import hmac
 import json
 import sys
-
-
+from datetime import datetime, timezone
 from hashlib import sha256
 from pathlib import Path
 from uuid import uuid4
 
 from aurora.core.project_policy import project_is_production
 
+from .constraints import _verify_simple_constraints
+from .foreign_keys import _foreign_key_dependency
 from .migration_coordination import _PG_LOCK_KEY, migration_lock
-from .schema import _quote
-from .schema import create_table_sql, validate_init_models
-from .schema_inspection import verify_server_declared_schema
-from .schema_inspection import inspect_table
+from .migration_history import history_table, read_history
+from .migration_review import _add_column_clause
 from .migration_timeline import (
     complete_server_successor,
     mark_server_successor_uncertain,
@@ -30,12 +27,9 @@ from .migration_timeline import (
     prepare_server_nullability_successor,
     prepare_server_widening_successor,
 )
-from .migration_history import history_table, read_history
-from .initialization import _write_snapshot
-from .constraints import _verify_simple_constraints
-from .foreign_keys import _foreign_key_dependency
-from .snapshots import schema_snapshot
-from .migration_review import _add_column_clause
+from .schema import _quote, validate_init_models
+from .schema_inspection import inspect_table, verify_server_declared_schema
+from .snapshots import _write_snapshot, schema_snapshot
 
 
 def execute_mysql_column_addition(

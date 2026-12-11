@@ -4,15 +4,15 @@ Snapshots are JSON-compatible descriptions, not executable migrations.
 No live database is inspected and Python defaults are never invoked.
 """
 
+import hashlib
 import json
 import re
 import sqlite3
 from datetime import date, datetime
 from pathlib import Path
 
-from .schema import _default_literal, create_table_sql, _resolved_foreign_keys
 from .models import parse_sql_type
-
+from .schema import _default_literal, _resolved_foreign_keys, create_table_sql
 
 _FORMAT = "aurorasql.schema.v1"
 _FORMAT_V2 = "aurorasql.schema.v2"
@@ -326,6 +326,26 @@ def compare_snapshots(before, after):
 _SAFE_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,79}\Z")
 
 
+def _canonical(value):
+    return json.dumps(
+        value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False
+    )
+
+
+def snapshot_fingerprint(snapshot):
+    """Hash validated declarations, excluding advisory SQL previews."""
+    compare_snapshots(snapshot, snapshot)
+    declaration = {
+        "format": snapshot["format"],
+        "dialect": snapshot["dialect"],
+        "tables": [
+            {"name": table["name"], "columns": sorted(table["columns"], key=lambda c: c["name"])}
+            for table in sorted(snapshot["tables"], key=lambda t: t["name"])
+        ],
+    }
+    return hashlib.sha256(_canonical(declaration).encode("utf-8")).hexdigest()
+
+
 def snapshot_directory(project_root, database_name):
     """Use __migrations__ for new histories; retain existing legacy witnesses.
 
@@ -359,6 +379,40 @@ def snapshot_directory(project_root, database_name):
         )
 
     return legacy if legacy.is_dir() else current
+
+
+def _write_snapshot(connection, root, alias, models, title):
+    """Record verified native server schema evidence without overwriting history."""
+    from .schema_inspection import _physical
+
+    folder = snapshot_directory(root, alias)
+    contents = {
+        "database": alias,
+        "engine": connection.dialect,
+        "title": title,
+        "models": schema_snapshot(*models, dialect=connection.dialect, allow_v2=True)["tables"],
+        "physical_schema": _physical(connection),
+    }
+    observed_tables = {item["table"] for item in contents["physical_schema"]}
+    expected_tables = {model.__table_name__ for model in models}
+
+    if observed_tables != expected_tables:
+        raise RuntimeError("Observed server tables differ from validated models")
+    folder.mkdir(parents=True, exist_ok=True)
+    snapshot_directory(root, alias)  # Recheck immediately before writing.
+
+    payload = json.dumps(contents, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
+    timestamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    for attempt in range(1000):
+        filename = timestamp + (f"-{attempt}" if attempt else "") + ".json"
+        path = folder / filename
+        try:
+            with path.open("x", encoding="utf-8", newline="\n") as output:
+                output.write(payload)
+            return path
+        except FileExistsError:
+            continue
+    raise RuntimeError("No available server snapshot filename")
 
 
 def sqlite_history_name(project_root, database_file):

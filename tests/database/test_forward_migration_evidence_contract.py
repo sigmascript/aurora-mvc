@@ -40,9 +40,9 @@ def test_reviewing_v2_does_not_authorize_cross_version_migration(dialect):
 def test_server_snapshot_writer_refuses_unverified_physical_fk_before_file_creation(
     tmp_path, monkeypatch, dialect
 ):
-    from aurora.database import initialization
+    from aurora.database import schema_inspection
 
-    monkeypatch.setattr(initialization, "_physical", lambda connection: [])
+    monkeypatch.setattr(schema_inspection, "_physical", lambda connection: [])
     connection = SimpleNamespace(dialect=dialect)
     with pytest.raises(RuntimeError, match="Observed server tables differ"):
         _write_snapshot(connection, tmp_path, "test_alias", (Parent, Child), "Initial")

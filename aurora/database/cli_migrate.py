@@ -1,31 +1,39 @@
 """Model-driven schema review and guarded SQLite execution."""
 
 import hmac
-from contextlib import closing
 import json
-from pathlib import Path
 import sqlite3
 import sys
+from contextlib import closing
+from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import urlsplit
 
 from aurora.core.project_policy import project_is_production
 
-from .snapshots import prepare_schema_record, write_schema_record
+from .cli_backup import _sqlite_source
 from .cli_check import _existing_sqlite_path, _load_config, _select_models
 from .connections import Connection
-from .migration_review import migration_title
-from .migration_review import load_explicit_operations, _fingerprint, verify_forward_explicit_sqlite
-from .migration_execution import execute_server_forward_migration
-from .migration_execution import _sql_statements, _apply_sqlite_operations
-from .migration_review import UnsupportedServerChange, review_forward_server_change
-from .schema_planning import NoModelChanges, create_sqlite_model_review
+from .migration_execution import (
+    _apply_sqlite_operations,
+    _sql_statements,
+    execute_server_forward_migration,
+    execute_sqlite_additive_migration,
+    execute_sqlite_column_edit,
+    sqlite_column_edit_proposal,
+)
+from .migration_review import UnsupportedServerChange as UnsupportedServerChange
+from .migration_review import (
+    _fingerprint,
+    load_explicit_operations,
+    migration_title,
+    review_forward_server_change,
+    verify_forward_explicit_sqlite,
+)
 from .model_renaming import sqlite_model_rename_proposal
-from .migration_execution import sqlite_column_edit_proposal, execute_sqlite_column_edit
-from .migration_execution import execute_sqlite_additive_migration
-from .cli_backup import _sqlite_source
-from .migration_timeline import complete_successor, prepare_successor_mapping
 from .schema_inspection import _inspect_sqlite
+from .schema_planning import NoModelChanges, create_sqlite_model_review
+from .snapshots import prepare_schema_record, write_schema_record
 
 
 def run_model_migration(args):

@@ -6,8 +6,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from aurora.database import connections as _identity_module
 from aurora.database import column_operations as mixed
+from aurora.database import connections as _identity_module
 from aurora.database.migration_review import server_forward_change_kind
 from aurora.database.schema_inspection import ColumnInfo, TableInfo
 

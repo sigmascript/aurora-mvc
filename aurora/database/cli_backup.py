@@ -14,21 +14,21 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
-from aurora.core.project_policy import project_is_production
+from . import backup_catalog as _backup_catalog
+from . import migration_history as _migration_history
+from .cli_check import _existing_sqlite_path, _load_config
 
-# SQLite catalog helpers remain importable for existing integrations.
-from .backup_catalog import (
-    _sqlite_catalog_format as _catalog_format,
-    _sqlite_catalog_exists as _catalog_exists,
-    _sqlite_manifest_rows as _manifest_rows,
-    _sqlite_read_rows as _read_rows,
-    inspect_sqlite_catalog,
-    reconcile_sqlite_catalog,
-)
-from .backup_catalog import _root, list_artifacts
-from .cli_check import _load_config, _existing_sqlite_path
-from .migration_history import sqlite_has_forward_history as has_forward_history
-from .migration_history import sqlite_read_history as read_history
+# Historical facade names remain available to existing integrations.
+_root = _backup_catalog._root
+_catalog_exists = _backup_catalog._sqlite_catalog_exists
+_catalog_format = _backup_catalog._sqlite_catalog_format
+_manifest_rows = _backup_catalog._sqlite_manifest_rows
+_read_rows = _backup_catalog._sqlite_read_rows
+inspect_sqlite_catalog = _backup_catalog.inspect_sqlite_catalog
+list_artifacts = _backup_catalog.list_artifacts
+reconcile_sqlite_catalog = _backup_catalog.reconcile_sqlite_catalog
+has_forward_history = _migration_history.sqlite_has_forward_history
+read_history = _migration_history.sqlite_read_history
 
 
 def _sqlite_source(url, config_dir):

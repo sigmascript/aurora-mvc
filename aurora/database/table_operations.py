@@ -4,38 +4,37 @@ Keep parent/child foreign-key validation, target-specific destructive approval,
 and MySQL uncertain-DDL handling distinct from column edits.
 """
 
-from pathlib import Path
-from uuid import uuid4
-
-
-from datetime import datetime, timezone
-from dataclasses import dataclass
-from hashlib import sha256
 import hmac
 import json
 import sys
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from hashlib import sha256
+from pathlib import Path
+from uuid import uuid4
 
 from aurora.core.project_policy import project_is_production
 
 from .migration_coordination import _PG_LOCK_KEY, migration_lock
-from .schema import create_table_sql, validate_init_models
-from .schema_inspection import _POSTGRES_CONSTRAINT_INVENTORY, inspect_table
-from .schema_planning import plan_schema
-from .migration_history import history_table, read_history
-from .initialization import _write_snapshot
-from .schema_inspection import verify_server_declared_schema, verify_server_initial_schema
-from .snapshots import schema_snapshot
-from .model_discovery import model_identity_map
-from .schema import _quote
 from .migration_timeline import (
     complete_server_initial,
     complete_server_successor,
     inspect_server_timeline,
     mark_server_initial_uncertain,
-    prepare_server_initial,
     mark_server_successor_uncertain,
+    prepare_server_initial,
     prepare_server_successor,
 )
+from .model_discovery import model_identity_map
+from .schema import _quote, create_table_sql, validate_init_models
+from .schema_inspection import (
+    _POSTGRES_CONSTRAINT_INVENTORY,
+    inspect_table,
+    verify_server_declared_schema,
+    verify_server_initial_schema,
+)
+from .schema_planning import plan_schema
+from .snapshots import _write_snapshot, schema_snapshot
 
 
 def _strip_preview(tables):
@@ -190,6 +189,8 @@ def _verify_removal_constraints(connection, table, outgoing_foreign_key_count):
 
 def review_table_removal(connection, models, root, alias, identity, *, allow_new_tables=False):
     """Independently verify exact model delta, prior history, constraints, and rows."""
+    from .migration_history import read_history
+
     dialect = connection.dialect
     if dialect not in ("mysql", "postgresql") or not identity:
         raise ValueError("Server table removal requires a verified database identity")
@@ -304,6 +305,7 @@ def run_table_removal(
 ):
     """Double consent for populated tables, checked DDL and one forward successor."""
     from .connections import _mysql_database_identity, _postgres_database_identity
+    from .migration_history import history_table, read_history
     from .migration_review import migration_title
 
     dialect = connection.dialect

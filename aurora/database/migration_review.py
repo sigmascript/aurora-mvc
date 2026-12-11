@@ -7,19 +7,27 @@ import hashlib
 import hmac
 import json
 import re
+import sqlite3
 import sys
 from dataclasses import dataclass
+from datetime import datetime
+from decimal import Decimal, InvalidOperation
 from hashlib import sha256
 from pathlib import Path
 
-from .snapshots import compare_snapshots
-from .schema import _quote
-from .schema import validate_init_models
 from .migration_timeline import inspect_server_timeline
-from decimal import Decimal, InvalidOperation
-from datetime import datetime
-import sqlite3
-
+from .schema import (
+    _declared_type,
+    _default_literal,
+    _normalized_declaration,
+    _quote,
+    create_table_sql,
+    validate_init_models,
+)
+from .schema_inspection import inspect_table, postgres_literal_value, server_default_matches
+from .schema_planning import plan_schema
+from .snapshots import compare_snapshots
+from .snapshots import snapshot_fingerprint as snapshot_fingerprint
 
 # Migration plan definitions and deterministic snapshot identity.
 _PLAN_FORMAT = "aurorasql.migration.v1"
@@ -32,26 +40,6 @@ _ORDER = {
     "removed_table": 4,
 }
 _RISK = {"additive", "requires_data_strategy", "potential_data_loss"}
-
-
-def _canonical(value):
-    return json.dumps(
-        value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False
-    )
-
-
-def snapshot_fingerprint(snapshot):
-    """Hash validated declarations, excluding advisory SQL previews."""
-    compare_snapshots(snapshot, snapshot)
-    declaration = {
-        "format": snapshot["format"],
-        "dialect": snapshot["dialect"],
-        "tables": [
-            {"name": table["name"], "columns": sorted(table["columns"], key=lambda c: c["name"])}
-            for table in sorted(snapshot["tables"], key=lambda t: t["name"])
-        ],
-    }
-    return hashlib.sha256(_canonical(declaration).encode("utf-8")).hexdigest()
 
 
 def validate_migration_plan(plan):
@@ -784,7 +772,6 @@ def verify_server_successor_current(connection, models, alias):
 
         try:
             original_models = widening_predecessor_models(models, operation)
-            from .schema_planning import _declared_type, _normalized_declaration
 
             target = next(model for model in models if model.__table_name__ == operation["table"])
             field = target.__columns__[operation["column"]]
@@ -841,7 +828,6 @@ def verify_server_successor_current(connection, models, alias):
                 action = "DROP NOT NULL" if field.nullable else "SET NOT NULL"
                 alter = f"ALTER TABLE {table_name} ALTER COLUMN {column_name} {action}"
             else:
-                from .schema_planning import _declared_type
 
                 nullability = "NULL" if field.nullable else "NOT NULL"
                 alter = (
@@ -1013,12 +999,6 @@ def _reviewed_server_successor_number(
 
 # Native server model-change review and eligibility (read-only).
 
-from .schema_inspection import inspect_table
-from .schema_planning import _declared_type, _normalized_declaration, plan_schema
-from .schema import _default_literal, create_table_sql
-from .schema_inspection import server_default_matches, postgres_literal_value
-
-
 _VARCHAR = re.compile(r"varchar\((\d+)\)\Z")
 _DECIMAL = re.compile(r"decimal\((\d+),(\d+)\)\Z")
 
@@ -1121,7 +1101,6 @@ def _review_coherent_columns(connection, model, changes, table):
     narrowing is verified against stored text lengths before every execution;
     default edits affect only future writes, not existing values.
     """
-    from .schema_planning import _declared_type, _normalized_declaration
 
     dialect = connection.dialect
     name = model.__table_name__
@@ -1797,10 +1776,6 @@ def sqlite_legacy_initial_review(raw, root, db_file, models, alias):
 
 
 # SQLite read-only schema-change reviews (shared review owner; SQLite-specific guards).
-from .constraints import _ordinary_index_sql
-from .migration_history import sqlite_read_history as read_history, _sqlite_physical as _physical
-
-
 def _data_witness(raw, table):
     """Fingerprint complete table contents, independent of row retrieval order.
 
@@ -1827,6 +1802,10 @@ def review_table_removal(raw, root, db_file, models, *, allow_new_tables=False):
     triggers can be affected. Its own outgoing foreign keys disappear with it.
     This is inspection, not execution authorization.
     """
+    from .constraints import _ordinary_index_sql
+    from .migration_history import _sqlite_physical as _physical
+    from .migration_history import sqlite_read_history as read_history
+
     _, snapshot = read_history(raw, root, db_file)
     prior = {entry["name"] for entry in snapshot["models"]}
     current = {model.__table_name__ for model in models}
@@ -1866,7 +1845,9 @@ def review_table_removal(raw, root, db_file, models, *, allow_new_tables=False):
 def review_column_removal(raw, root, db_file, models, *, allow_mixed=False):
     """Review an entire set of removed columns against real dependencies and data."""
     from .connections import Connection
-    from .schema_planning import plan_schema
+    from .constraints import _ordinary_index_sql
+    from .migration_history import _sqlite_physical as _physical
+    from .migration_history import sqlite_read_history as read_history
 
     if not allow_mixed and sqlite3.sqlite_version_info < (3, 35, 0):
         raise ValueError("SQLite column deletion requires SQLite 3.35 or newer")
@@ -2007,6 +1988,8 @@ def sqlite_narrowing_warnings(connection, model, plan):
 
 def _incoming_foreign_keys(raw, parent_table):
     """Return columns on surviving tables that reference the selected parent."""
+    from .migration_history import _sqlite_physical as _physical
+
     references = []
 
     for item in _physical(raw):
@@ -2030,8 +2013,11 @@ def _review_ordinary_rebuild(raw, root, db_file, models, kind):
     read-only before confirmation and again inside the write transaction.
     """
     from .connections import Connection
+    from .constraints import _ordinary_index_sql
+    from .migration_history import _sqlite_physical as _physical
+    from .migration_history import sqlite_read_history as read_history
     from .schema import _default_literal
-    from .schema_planning import _sqlite_declared_type, plan_schema
+    from .schema_planning import _sqlite_declared_type
 
     _, prior = read_history(raw, root, db_file)
     trusted = {
@@ -2267,9 +2253,8 @@ def review_table_transition(raw, root, db_file, models):
 # SQLite forward-history ownership (R4.15).
 def sqlite_matches_models(raw, models):
     """Compare physical structure independently, without trusting a snapshot alone."""
-    import sqlite3
-
     from .migration_execution import _verify_result_catalog
+    from .migration_history import _sqlite_physical as _physical
     from .schema import create_table_sql
 
     # Reuse the physical comparison, but it expects only application objects.
@@ -2297,7 +2282,6 @@ def review_sqlite_forward_change(root, db_file, models, alias):
     from .migration_history import sqlite_read_history as read_history
 
     # Inspection and approval precede every schema-writing connection.
-    from .schema_planning import plan_schema
 
     with Connection(
         sqlite3.connect(db_file.as_uri() + "?mode=ro", uri=True), "sqlite"

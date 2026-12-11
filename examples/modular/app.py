@@ -1,9 +1,11 @@
 """modular modular MVC application."""
 from pathlib import Path
 
-from aurora import Aurora
-from apps.home.controllers.Home import Home
 from apps.blog.controllers.Blog import Blog
+from apps.home.controllers.Home import Home
+
+from aurora import Aurora
+
 # aurora:imports
 
 ROOT = Path(__file__).resolve().parent

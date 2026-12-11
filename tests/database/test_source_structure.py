@@ -52,7 +52,7 @@ def test_real_aurora_database_source_is_scanned_read_only():
     after = (root / "aurora/database/migration_history.py").read_bytes()
     assert before == after
     assert report["module_count"] >= 25
-    assert report["late_import_count"] > 0
+    assert report["late_import_count"] == 0
     assert any(row["path"] == "aurora/database/migration_history.py" for row in report["modules"])
 
 
@@ -77,7 +77,7 @@ def test_real_aurora_eager_graph_is_separate_from_deferred_graph():
     assert set(map(tuple, report["eager_dependency_cycles"])) <= set(
         map(tuple, report["dependency_cycles"])
     )
-    assert report["late_import_count"] > 0
+    assert report["late_import_count"] == 0
 
 
 def test_eager_graph_has_no_cycles_after_reviewed_import_relocation():

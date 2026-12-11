@@ -4,9 +4,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from aurora.database import connections as _identity_module
 from aurora.database import cli_init, migration_history, migration_review, snapshots
 from aurora.database import cli_migrate as cli
+from aurora.database import connections as _identity_module
 
 
 @pytest.mark.parametrize("dialect", ("mysql", "postgresql"))

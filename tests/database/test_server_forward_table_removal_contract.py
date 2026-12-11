@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from aurora.database import connections as _identity_module
+from aurora.database import migration_history
 from aurora.database import table_operations as removal
 from aurora.database.schema_inspection import ColumnInfo, TableInfo
 
@@ -70,7 +71,7 @@ def setup(monkeypatch, dialect, rows=2, dependencies=False):
     models = [SimpleNamespace(__table_name__="items")]
     monkeypatch.setattr(removal, "validate_init_models", lambda *a, **k: models)
     monkeypatch.setattr(
-        removal,
+        migration_history,
         "read_history",
         lambda *a: ([{"id": 1}], {"models": old, "physical_schema": [{"table": "child"}]}),
     )
@@ -141,9 +142,9 @@ def execution(monkeypatch, dialect, rows=2):
     monkeypatch.setattr(removal, "inspect_table", lambda *a: TableInfo("child", False, ()))
     monkeypatch.setattr(removal, "verify_server_declared_schema", lambda *a, **k: None)
     monkeypatch.setattr(removal, "_write_snapshot", lambda *a: SimpleNamespace(name="success.json"))
-    monkeypatch.setattr(removal, "history_table", lambda *a: "__migrations__")
+    monkeypatch.setattr(migration_history, "history_table", lambda *a: "__migrations__")
     monkeypatch.setattr(
-        removal,
+        migration_history,
         "read_history",
         lambda *a: (
             [
@@ -449,7 +450,7 @@ def test_server_mixed_review_requires_verified_parent_and_new_model(monkeypatch,
     replacement = {"name": "audit", "columns": [{"name": "id", "primary_key": True}]}
     models.append(SimpleNamespace(__table_name__="audit"))
     monkeypatch.setattr(
-        removal,
+        migration_history,
         "read_history",
         lambda *args: (
             [{"id": 1}],

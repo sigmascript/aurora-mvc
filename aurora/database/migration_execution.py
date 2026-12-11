@@ -4,58 +4,72 @@ All three dialects use a separate journal. This is not a general migration
 engine: unresolved outcomes always require manual investigation.
 """
 
-from datetime import datetime, timezone
 import hmac
-from dataclasses import dataclass
-
-
-from contextlib import closing
-import sqlite3
-from .schema_inspection import _quote as _sqlite_quote, _catalog
-from .schema_inspection import _POSTGRES_CONSTRAINT_INVENTORY, verify_server_declared_schema
 import re
-from uuid import uuid4
-
-from .migration_review import AddColumnReview, review_add_column, _column_sql, _rehearse_sqlite
-from .migration_review import review_server_model_changes, review_server_column_widening
-from .migration_review import snapshot_fingerprint
-from .migration_review import validate_review, verify_review_acknowledgment
-from .migration_coordination import migration_lock
-from .migration_coordination import _PG_LOCK_KEY
-from .migration_history import review_history
-from .migration_history import read_history, history_table
-from .schema_inspection import inspect_table, _reflected_type_name
-from .models import _identifier
-from .schema import _quote
-from .schema import _default_literal
-from .schema import create_table_sql
+import sqlite3
+from contextlib import closing
+from dataclasses import dataclass
+from datetime import datetime, timezone
 
 # Explicit SQLite schema operations are guarded by the same intent journal
 # used by native forward migrations, not by the native timeline table.
 from pathlib import Path
+from uuid import uuid4
+
 from aurora.core.project_policy import project_is_production
+
+from .connections import Connection
+from .migration_coordination import _PG_LOCK_KEY, migration_lock
+from .migration_history import history_table, read_history, review_history
 from .migration_journal import (
     _INTENT_TABLE,
+    _JOURNAL,
+    _check_connection,
     _require_journal,
     _validate_intent,
-    _JOURNAL,
-    AdditiveEntry,
     _verify_additive_journal,
-    initialize_additive_history,
     list_additive_history,
 )
-from .migration_journal import _check_connection
-from .migration_review import _fingerprint
-from .schema_inspection import _catalog_digest, _native_history, _inspect_sqlite
-from .migration_timeline import prepare_successor_mapping, complete_successor
-from .migration_timeline import _TABLE
-from .migration_timeline import inspect_native_history, prepare_successor
-from .initialization import _write_snapshot
-from .connections import Connection
+from .migration_journal import (
+    AdditiveEntry as AdditiveEntry,
+)
+from .migration_journal import (
+    initialize_additive_history as initialize_additive_history,
+)
+from .migration_review import (
+    AddColumnReview,
+    _column_sql,
+    _fingerprint,
+    _rehearse_sqlite,
+    review_add_column,
+    review_server_column_widening,
+    review_server_model_changes,
+    validate_review,
+    verify_review_acknowledgment,
+)
+from .migration_timeline import (
+    _TABLE,
+    complete_successor,
+    inspect_native_history,
+    prepare_successor,
+    prepare_successor_mapping,
+)
 from .model_discovery import model_identity_map
+from .models import _identifier
+from .schema import _default_literal, _quote, create_table_sql
+from .schema_inspection import (
+    _POSTGRES_CONSTRAINT_INVENTORY,
+    _catalog,
+    _catalog_digest,
+    _inspect_sqlite,
+    _native_history,
+    _reflected_type_name,
+    inspect_table,
+    verify_server_declared_schema,
+)
+from .schema_inspection import _quote as _sqlite_quote
 from .schema_planning import plan_schema
-from .snapshots import schema_snapshot
-
+from .snapshots import _write_snapshot, schema_snapshot, snapshot_fingerprint
 
 _CREATE_JOURNAL = "aurorasql_schema_history"
 

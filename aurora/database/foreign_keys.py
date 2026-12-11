@@ -4,23 +4,20 @@ Narrow first slice: existing columns, same selected database, ordinary primary-k
 parent, NO ACTION rules, one change only. MySQL uses an Aurora-owned supporting index and explicitly guarded nontransactional DDL.
 """
 
-from datetime import datetime, timezone
-from hashlib import sha256
 import hmac
 import json
 import sys
+from datetime import datetime, timezone
+from hashlib import sha256
 
 from aurora.core.project_policy import project_is_production
 
-from .migration_coordination import _PG_LOCK_KEY, migration_lock
-from .schema import validate_init_models
-from .schema_inspection import inspect_table
-from .schema import _resolved_foreign_keys
-from .migration_history import history_table, read_history
-from .initialization import _write_snapshot
-from .schema_inspection import verify_server_declared_schema
 from .constraints import _quote
-from .snapshots import schema_snapshot
+from .migration_coordination import _PG_LOCK_KEY, migration_lock
+from .migration_history import history_table, read_history
+from .schema import _resolved_foreign_keys, validate_init_models
+from .schema_inspection import inspect_table, verify_server_declared_schema
+from .snapshots import _write_snapshot, schema_snapshot
 
 
 def _foreign_key_dependency(connection, table):

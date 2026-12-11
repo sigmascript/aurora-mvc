@@ -5,8 +5,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from aurora.database import connections as _identity_module
 from aurora.database import column_operations as remove
+from aurora.database import connections as _identity_module
 from aurora.database.schema_inspection import ColumnInfo, TableInfo
 
 

@@ -13,16 +13,6 @@ from pathlib import Path
 from aurora.core.project_policy import project_is_production
 
 from ._cli_scaffolding import (
-    _controller_binding,
-    _controller_slug,
-    _create_scaffold_file,
-    _existing_component,
-    _modular_apps_directory,
-    _reject_component_collision,
-    _resolve_component,
-    _scaffold_app_root,
-    _shared_component_root,
-    _standalone_controller_root,
     add_app,
     create_controller,
     create_model,

@@ -9,9 +9,9 @@ from urllib.parse import unquote, urlsplit, urlunsplit
 from .cli_check import _load_config, _select_models
 from .connections import (
     Connection,
-    connect,
     _mysql_database_identity,
     _postgres_database_identity,
+    connect,
 )
 from .schema_inspection import inspect_table
 from .schema_planning import plan_schema

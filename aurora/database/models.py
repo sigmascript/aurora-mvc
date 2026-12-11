@@ -13,7 +13,6 @@ from datetime import date, datetime
 from decimal import Decimal
 
 from .model_query import (
-    _FILTER_OPERATORS,
     _compile_filters,
     _normalize_ordering,
     execute_model_join,

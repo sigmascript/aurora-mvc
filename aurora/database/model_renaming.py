@@ -5,34 +5,29 @@ rename changes the source only after its exact resulting schema is reviewed.
 """
 
 import ast
-from contextlib import contextmanager
-import os
-from pathlib import Path
-import stat
-import tempfile
-from unittest.mock import patch
-
-import sqlite3
-
-from .model_discovery import model_identity_map, table_rename_candidates
-from .schema import create_table_sql
-from .migration_timeline import inspect_native_history
-from .schema_inspection import _inspect_sqlite
-from .migration_review import _fingerprint
-
-from datetime import datetime, timezone
-from hashlib import sha256
 import hmac
 import json
+import os
+import sqlite3
+import stat
+import tempfile
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from hashlib import sha256
+from pathlib import Path
+from unittest.mock import patch
 from urllib.parse import urlsplit
+
 from aurora.core.project_policy import project_is_production
+
 from .migration_coordination import _PG_LOCK_KEY, migration_lock
-from .schema import validate_init_models
-from .schema_inspection import inspect_table
 from .migration_history import history_table, read_history
-from .initialization import _write_snapshot
-from .schema_inspection import verify_server_declared_schema
-from .snapshots import schema_snapshot
+from .migration_review import _fingerprint
+from .migration_timeline import inspect_native_history
+from .model_discovery import model_identity_map, table_rename_candidates
+from .schema import create_table_sql, validate_init_models
+from .schema_inspection import _inspect_sqlite, inspect_table, verify_server_declared_schema
+from .snapshots import _write_snapshot, schema_snapshot
 
 
 class ModelSourceRenameError(ValueError):

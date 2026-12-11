@@ -6,17 +6,18 @@ Restore execution is not provided here.
 
 from __future__ import annotations
 
-from contextlib import closing, contextmanager
 import os
 import re
+import sqlite3
 import stat
 import subprocess
 import tempfile
+from contextlib import closing, contextmanager
 from pathlib import Path
-import sqlite3
 from urllib.parse import unquote, urlsplit
 
 from aurora.core.project_policy import project_is_production
+
 from .cli_check import _load_config
 from .migration_history import sqlite_has_forward_history as has_forward_history
 from .migration_history import sqlite_read_history as read_history

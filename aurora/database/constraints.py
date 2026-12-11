@@ -4,23 +4,25 @@ No legacy journal fallback. PostgreSQL executes transactionally; once MySQL DDL
 starts, a failure is uncertain and requires physical/history reconciliation.
 """
 
-from datetime import datetime, timezone
-from hashlib import sha256
 import hmac
 import json
 import re
 import sqlite3
+from datetime import datetime, timezone
+from hashlib import sha256
 from urllib.parse import urlsplit
 
 from aurora.core.project_policy import project_is_production
 
 from .migration_coordination import _PG_LOCK_KEY, migration_lock
-from .schema import validate_init_models
 from .migration_history import history_table, read_history
-from .initialization import _write_snapshot
-from .snapshots import schema_snapshot
-from .schema_inspection import _POSTGRES_CONSTRAINT_INVENTORY, inspect_table
-from .schema_inspection import verify_server_declared_schema
+from .schema import validate_init_models
+from .schema_inspection import (
+    _POSTGRES_CONSTRAINT_INVENTORY,
+    inspect_table,
+    verify_server_declared_schema,
+)
+from .snapshots import _write_snapshot, schema_snapshot
 
 
 def _quote(name, dialect):

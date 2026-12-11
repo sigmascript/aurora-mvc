@@ -3,12 +3,9 @@
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from .migration_review import (
-    validate_migration_plan,
-    snapshot_fingerprint,
-    migration_plan,
-)
-
+from .migration_review import migration_plan, validate_migration_plan
+from .schema_inspection import inspect_table
+from .snapshots import snapshot_fingerprint
 
 if TYPE_CHECKING:
     from .migration_history import RecoveryAssessment
@@ -32,9 +29,6 @@ def preflight_migration(connection, before, after, plan):
     constraints, defaults, drift, concurrent DDL and audit state need separate
     verified execution contracts. No DDL is performed by this function.
     """
-    # Import locally because schema inspection also uses migration fingerprints.
-    from .schema_inspection import inspect_table
-
     validate_migration_plan(plan)
 
     if connection.dialect != plan["dialect"]:

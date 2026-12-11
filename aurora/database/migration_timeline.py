@@ -9,11 +9,10 @@ import re
 from dataclasses import dataclass
 from hashlib import sha256
 
-from .migration_journal import list_intents, _require_journal, _validate_intent
-from .schema import create_table_sql, _quote
-from .schema import _quote as _server_quote
+from .migration_journal import _require_journal, _validate_intent, list_intents
 from .model_discovery import canonical_model_map, model_identity_map
-
+from .schema import _quote, create_table_sql
+from .schema import _quote as _server_quote
 
 _TABLE = "aurorasql_migration_timeline"
 _TABLE_DDL = (
@@ -390,9 +389,8 @@ def verify_initial_models(raw, models, initial, legacy_entries):
 
 def verify_current_models(raw, models, timeline, legacy_entries):
     """Verify current declarations and history; refuse unproven succession."""
-    from .migration_review import snapshot_fingerprint
     from .schema import validate_init_models
-    from .snapshots import schema_snapshot
+    from .snapshots import schema_snapshot, snapshot_fingerprint
 
     if not timeline or not timeline[-1]["physical_history_consistent"]:
         return False

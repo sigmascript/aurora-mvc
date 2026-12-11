@@ -4,25 +4,26 @@ Information-schema inspection is limited to the current database/schema.
 No database changes or implicit schema creation are performed here.
 """
 
-from decimal import Decimal, InvalidOperation
-from datetime import date, datetime
-
-
-from dataclasses import dataclass
-from hashlib import sha256
-
 import hashlib
 import json
 import re
+from dataclasses import dataclass
+from datetime import date, datetime
+from decimal import Decimal, InvalidOperation
+from hashlib import sha256
 from urllib.parse import unquote, urlsplit
 
-from .migration_timeline import _TABLE, inspect_native_history
 from .migration_journal import _require_journal, _validate_intent
-
+from .migration_timeline import _TABLE, inspect_native_history
 from .models import _identifier
-from .migration_review import snapshot_fingerprint
-from .snapshots import _snapshot_tables
-
+from .schema import (
+    _declared_type,
+    _default_literal,
+    _normalized_declaration,
+    _resolved_foreign_keys,
+    validate_init_models,
+)
+from .snapshots import _snapshot_tables, snapshot_fingerprint
 
 # PostgreSQL 18 records ordinary table NOT NULL constraints in pg_constraint.
 # Keep unusual or unverified entries visible to the existing strict inventories.
@@ -1049,8 +1050,6 @@ def catalog_fingerprint(dialect, observations):
 
 # Native declared-schema verification (read-only).
 
-from .schema import validate_init_models, _default_literal, _resolved_foreign_keys
-from .schema_planning import _declared_type, _normalized_declaration
 
 _JOURNALS = frozenset({"aurorasql_schema_history", "aurorasql_migration_timeline"})
 

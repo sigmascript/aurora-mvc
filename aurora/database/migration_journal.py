@@ -4,9 +4,9 @@ Intent records are separate from the native migration timeline. Neither
 read-only inspection nor a recorded intent authorizes DDL execution.
 """
 
-from dataclasses import dataclass
 import re
 import sqlite3
+from dataclasses import dataclass
 from uuid import UUID
 
 _INTENT_TABLE = "aurorasql_migration_intents_v2"

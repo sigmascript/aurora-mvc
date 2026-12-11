@@ -4,33 +4,46 @@ A journal entry is not proof that DDL succeeded: inspect the schema to resolve
 started/uncertain entries. Never auto-retry an uncertain operation.
 """
 
-from collections import Counter
-from copy import deepcopy
-from datetime import datetime, timezone
-
-
-from dataclasses import dataclass
-from uuid import uuid4
-
-from .schema_inspection import inspect_table
-from .schema_inspection import catalog_fingerprint
-from .schema import _quote
-from .schema import _default_literal
-from hashlib import sha256
-
-from .model_discovery import model_identity_map
-from .models import Model, column
-from .schema import create_table_sql
-from .schema_inspection import verify_server_initial_schema
-from .migration_timeline import inspect_server_timeline
-
-
 # Native five-column history discovery and read-only verification.
 import json
 import re
-from .schema_inspection import _objects, _physical
-from .snapshots import snapshot_directory
-from .snapshots import prepare_schema_record, sqlite_history_name
+from collections import Counter
+from copy import deepcopy
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from hashlib import sha256
+from uuid import uuid4
+
+from .migration_safety import RecoveryPreflight as RecoveryPreflight
+from .migration_safety import preflight_recovery as preflight_recovery
+from .migration_timeline import inspect_server_timeline
+from .model_discovery import model_identity_map
+from .schema import (
+    _declared_type,
+    _default_literal,
+    _normalized_declaration,
+    _quote,
+    create_table_sql,
+)
+from .schema_inspection import (
+    _objects,
+    _physical,
+    catalog_fingerprint,
+    inspect_table,
+    verify_server_initial_schema,
+)
+from .schema_planning import (
+    _compatible_widening,
+    column_addition_predecessors,
+    default_addition_predecessor_models,
+    nullability_predecessor_models,
+    predecessor_models,
+    widening_predecessor_models,
+)
+from .schema_planning import _historical_column as _historical_column
+from .snapshots import prepare_schema_record, snapshot_directory, sqlite_history_name
+from .table_operations import CreateApproval, execute_create
+from .table_operations import prepare_create as prepare_create
 
 _FILE = re.compile(r"\d{8}-\d{6}(?:-\d{1,3})?\.json\Z")
 _COLUMNS = ("id", "title", "snapshot", "date", "warnings")
@@ -176,10 +189,6 @@ def read_history(connection, root, alias):
             "Server physical schema differs from last migration snapshot; manual reconciliation required"
         )
     return rows, latest
-
-
-from .table_operations import CreateApproval, prepare_create, execute_create
-from .migration_safety import RecoveryPreflight, preflight_recovery
 
 
 _HISTORY_TABLE = "aurorasql_schema_history"
@@ -669,14 +678,6 @@ def migration_status(connection):
     )
 
 
-from .schema_planning import (
-    column_addition_predecessors,
-    default_addition_predecessor_models,
-    nullability_predecessor_models,
-    widening_predecessor_models,
-)
-
-
 # Historical predecessor reconstruction and verification for server column changes.
 
 
@@ -885,16 +886,6 @@ def verify_server_widening_predecessor(connection, models, alias, proposal):
         raise RuntimeError("Original Initial schema fingerprint cannot be verified")
 
     return predecessor
-
-
-# Verified native history-chain and history-adoption dependencies.
-from .schema_planning import (
-    _declared_type,
-    _normalized_declaration,
-    _historical_column,
-    predecessor_models,
-    _compatible_widening,
-)
 
 
 def adopt_history(connection, root, alias, *, identity, parsed):

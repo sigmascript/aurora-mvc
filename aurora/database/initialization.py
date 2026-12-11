@@ -1,10 +1,10 @@
 """Guarded five-column initialization for fresh MySQL/PostgreSQL databases."""
 
-import json
 from datetime import datetime, timezone
 
+from aurora.core.project_policy import project_is_production
+
 from .migration_coordination import _PG_LOCK_KEY, migration_lock
-from .schema import create_table_sql
 from .migration_history import (
     LEGACY_TABLE,
     TABLE,
@@ -14,10 +14,9 @@ from .migration_history import (
     history_table,
     read_history,
 )
-from .snapshots import schema_snapshot
+from .schema import create_table_sql
 from .schema_inspection import verify_server_declared_schema
-from aurora.core.project_policy import project_is_production
-
+from .snapshots import _write_snapshot, schema_snapshot
 
 _HISTORY_DDL = {
     "mysql": (
@@ -31,37 +30,6 @@ _HISTORY_DDL = {
         "date TEXT NOT NULL, warnings TEXT NULL)"
     ),
 }
-
-
-def _write_snapshot(connection, root, alias, models, title):
-    folder = _directory(root, alias)
-    contents = {
-        "database": alias,
-        "engine": connection.dialect,
-        "title": title,
-        "models": schema_snapshot(*models, dialect=connection.dialect, allow_v2=True)["tables"],
-        "physical_schema": _physical(connection),
-    }
-    observed_tables = {item["table"] for item in contents["physical_schema"]}
-    expected_tables = {model.__table_name__ for model in models}
-
-    if observed_tables != expected_tables:
-        raise RuntimeError("Observed server tables differ from validated models")
-    folder.mkdir(parents=True, exist_ok=True)
-    _directory(root, alias)  # Recheck immediately before writing.
-
-    payload = json.dumps(contents, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
-    timestamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-    for attempt in range(1000):
-        filename = timestamp + (f"-{attempt}" if attempt else "") + ".json"
-        path = folder / filename
-        try:
-            with path.open("x", encoding="utf-8", newline="\n") as output:
-                output.write(payload)
-            return path
-        except FileExistsError:
-            continue
-    raise RuntimeError("No available server snapshot filename")
 
 
 def _initialize_locked(connection, models, root, alias, title, *, integrated_sessions=False):

@@ -5,6 +5,7 @@ Validated constant model defaults are emitted as database-side SQL defaults.
 """
 
 import math
+import re
 from datetime import date, datetime
 from decimal import Decimal
 
@@ -15,6 +16,45 @@ _SQL_TYPES = {
     "mysql": {int: "BIGINT", float: "DOUBLE", bool: "BOOLEAN", str: "TEXT"},
     "postgresql": {int: "BIGINT", float: "DOUBLE PRECISION", bool: "BOOLEAN", str: "TEXT"},
 }
+
+
+def _normalized_declaration(declaration, dialect):
+    """Normalize only proven type aliases, not general SQL expressions."""
+    value = re.sub(r"\s+", " ", declaration.strip().lower())
+    value = re.sub(r"\s*([(),])\s*", r"\1", value)
+
+    if dialect == "mysql":
+        if value == "tinyint(1)":
+            return "boolean"
+
+        return value
+
+    if dialect == "postgresql":
+        value = value.replace("character varying", "varchar")
+        value = re.sub(r"^numeric\(", "decimal(", value)
+
+        if value == "timestamp without time zone":
+            return "timestamp"
+
+        return value
+
+    return value
+
+
+def _declared_type(field, dialect):
+    if field.sql_type is not None:
+        return field.sql_type
+
+    if field.python_type is date:
+        return "DATE"
+
+    if field.python_type is datetime:
+        return "DATETIME" if dialect == "mysql" else "TIMESTAMP"
+
+    if field.python_type is str and field.length is not None:
+        return f"VARCHAR({field.length})"
+
+    return _SQL_TYPES[dialect][field.python_type]
 
 
 def _quote(name, dialect):

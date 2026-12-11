@@ -1,19 +1,28 @@
 """Conservative, read-only schema comparison; no migration executor."""
 
 import json
-import re
 from copy import copy, deepcopy
 from dataclasses import dataclass
 from datetime import date, datetime
 from hashlib import sha256
 
-from .schema_inspection import inspect_table
 from .migration_timeline import inspect_native_history
 from .model_discovery import model_identity_map, table_rename_candidates
-from .migration_review import create_review
-from .snapshots import schema_snapshot
 from .models import Model, column
-from .schema import _default_literal, _SQL_TYPES, create_table_sql, _resolved_foreign_keys
+from .schema import (
+    _SQL_TYPES,
+    _default_literal,
+    _resolved_foreign_keys,
+    create_table_sql,
+)
+from .schema import (
+    _declared_type as _declared_type,
+)
+from .schema import (
+    _normalized_declaration as _normalized_declaration,
+)
+from .schema_inspection import inspect_table
+from .snapshots import schema_snapshot
 
 
 @dataclass(frozen=True)
@@ -81,45 +90,6 @@ def _sqlite_declared_type(field):
         return f"VARCHAR({field.length})"
 
     return _SQL_TYPES["sqlite"][field.python_type]
-
-
-def _normalized_declaration(declaration, dialect):
-    """Normalize only proven type aliases, not general SQL expressions."""
-    value = re.sub(r"\s+", " ", declaration.strip().lower())
-    value = re.sub(r"\s*([(),])\s*", r"\1", value)
-
-    if dialect == "mysql":
-        if value == "tinyint(1)":
-            return "boolean"
-
-        return value
-
-    if dialect == "postgresql":
-        value = value.replace("character varying", "varchar")
-        value = re.sub(r"^numeric\(", "decimal(", value)
-
-        if value == "timestamp without time zone":
-            return "timestamp"
-
-        return value
-
-    return value
-
-
-def _declared_type(field, dialect):
-    if field.sql_type is not None:
-        return field.sql_type
-
-    if field.python_type is date:
-        return "DATE"
-
-    if field.python_type is datetime:
-        return "DATETIME" if dialect == "mysql" else "TIMESTAMP"
-
-    if field.python_type is str and field.length is not None:
-        return f"VARCHAR({field.length})"
-
-    return _SQL_TYPES[dialect][field.python_type]
 
 
 def plan_schema(connection, model, *, models=None, trusted_indexes=()):
@@ -399,6 +369,9 @@ def create_sqlite_model_review(connection, models, alias="default"):
     The physical table DDL is retained as a baseline witness for the existing
     executor's exact catalog comparison at application time.
     """
+    # Review construction depends on planning; ordinary planning does not require reviews.
+    from .migration_review import create_review
+
     if connection.dialect != "sqlite" or not models:
         raise ValueError("Model-driven review requires SQLite models")
 

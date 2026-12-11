@@ -34,4 +34,5 @@ def test_column_operation_imports_preserve_acyclic_eager_graph():
     spec.loader.exec_module(module)
     result = module.assess(root)
     assert result["eager_dependency_cycles"] == []
-    assert result["late_import_count"] == 12
+    assert result["dependency_cycles"] == []
+    assert result["late_import_count"] == 0

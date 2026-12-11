@@ -8,7 +8,7 @@ import json
 import sqlite3
 from urllib.parse import urlsplit
 
-from .cli_check import _load_config, _existing_sqlite_path, _select_models
+from .cli_check import _existing_sqlite_path, _load_config, _select_models
 from .connections import Connection
 from .migration_history import list_history, review_history
 from .migration_timeline import inspect_native_history, verify_current_models
