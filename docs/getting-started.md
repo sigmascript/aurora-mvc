@@ -1,6 +1,8 @@
 # Getting started
 
-Aurora MVC runs on Python 3.10 or newer. This guide follows the current source checkout.
+Aurora MVC requires Python 3.10 or newer. Automated compatibility checks cover
+Python 3.10–3.14 on Linux and Python 3.12 and 3.14 on Windows; other environments
+are not implied to have the same test coverage. This guide follows the current source checkout.
 
 ## Install Aurora
 

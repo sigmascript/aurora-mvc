@@ -57,5 +57,10 @@ jobs:
       - name: Verify release documentation
         run: python scripts/prepare_pypi_readme.py --check
 
+      - name: Check lint and source architecture
+        run: |
+          python -m ruff check
+          python -c "from pathlib import Path; from scripts.source_structure import assess; r = assess(Path.cwd()); assert not any(r[k] for k in ('late_import_count', 'dependency_cycles', 'eager_dependency_cycles', 'missing_module_docstrings')), r"
+
       - name: Run active contract suite
         run: python -m pytest -q --tb=short

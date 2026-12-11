@@ -456,11 +456,26 @@ class Application:
                 self.remember_locale(
                     response, request.locale, secure=scope.get("scheme") == "https"
                 )
-                response.headers = {
-                    **response.headers,
-                    "Cache-Control": "private, no-store",
-                    "Vary": "Cookie",
-                }
+                # Preserve application variance and cache restrictions, regardless
+                # of the casing used by handlers or middleware.
+                headers = {}
+                vary = {}
+                cache = []
+                for name, value in response.headers.items():
+                    if name.lower() == "vary":
+                        for token in value.split(","):
+                            token = token.strip()
+                            if token:
+                                vary.setdefault(token.lower(), token)
+                    elif name.lower() == "cache-control":
+                        if value.strip():
+                            cache.append(value)
+                    else:
+                        headers[name] = value
+                vary.setdefault("cookie", "Cookie")
+                headers["Vary"] = "*" if "*" in vary else ", ".join(vary.values())
+                headers["Cache-Control"] = ", ".join([*cache, "private, no-store"])
+                response.headers = headers
 
             if self.session_manager is not None:
                 await self.session_manager.save(request, response)

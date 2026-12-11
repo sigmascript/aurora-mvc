@@ -144,7 +144,9 @@ on methods other than POST, PUT, PATCH and DELETE; it never returns `False` or
 creates a token during validation. Do not catch the exception and then proceed
 with the protected action. Use [custom HTTP error handlers](../routing.md#custom-http-error-responses)
 for JSON or HTML failures, or catch the exception explicitly and return a safe
-error response with its status. CSRF does not replace authorization.
+error response with its status. CSRF does not replace authorization. CSRF tokens are bound to the server-side
+session and expire with it; configure `sessions.lifetime` (default 3600 seconds),
+not a separate CSRF timer. Session rotation invalidates the previous token.
 
 ## Security limitations
 

@@ -39,10 +39,10 @@ The command above assumes your shell started in the repository root. For the oth
 
 - **Minimal:** open `/`.
 - **MVC:** open `/` to see controller-to-view rendering.
-- **Modular:** open `/` and `/blog` to see separate applications.
+- **Modular:** open `/` and `/blog/` to see separate applications.
 - **Multilingual:** open `/` for a redirect to `/en/`; also try `/en/`, `/ku/`, `/ar/`, and `/en/articles/123`. Unsupported locales such as `/es/` return 404 in this example.
 
-The multilingual example selects language from the URL. It does not imply that every generated Aurora project automatically enables multilingual routes.
+The multilingual example selects language from the URL. Native locale entry policies are described in [Multilingual applications](multilingual.md#native-entry-policies). It does not imply that every generated Aurora project automatically enables multilingual routes.
 
 Each example has its own README documenting its behavior. The independent **NoteFlow** reference application is maintained outside the Aurora MVC framework repository.
 

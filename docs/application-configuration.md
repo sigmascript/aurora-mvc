@@ -18,7 +18,8 @@ unchanged and do not automatically search the filesystem.
         "timezone": "UTC",
         "locales": ["en", "ku"],
         "default_locale": "en",
-        "locale_cookie_name": "site_language"
+        "locale_cookie_name": "site_language",
+        "locale_entry_policy": "explicit"
     },
     "default_database": "data",
     "limits": {
@@ -49,7 +50,9 @@ Locales and default locale follow Aurora's existing route-locale contract.
 Enabling locales changes how URL prefixes are matched; adding locales to an
 existing application requires updating its routes appropriately. The locale
 cookie must be selected explicitly and remains subject to session-cookie
-collision checks.
+collision checks. Set `locale_entry_policy` to `explicit` (default), `default`, or
+`remembered`; the latter requires a preference cookie name. See the
+[multilingual guide](multilingual.md#native-entry-policies).
 
 The optional request-body size limit corresponds to the existing
 `max_request_body_bytes` constructor option. **It is not a per-file upload
@@ -71,7 +74,9 @@ production deployment or access-control policy.
 
 ## Session storage
 
-Sessions are opt-in. Existing standalone SQLite configuration remains valid;
+Sessions are opt-in. The server-side session lifetime is configured with
+`sessions.lifetime` in seconds (default 3600); CSRF tokens share that lifetime
+and have no separate expiration setting. Existing standalone SQLite configuration remains valid;
 omitting `backend` selects `standalone`.
 
 ```json
@@ -144,7 +149,7 @@ The optional `"server"` object in **`aurora_config.json`** controls only `aurora
 
 ```json
 {
-  "application": {
+    "application": {
         "name": "MyApp",
         "timezone": "UTC"
     },

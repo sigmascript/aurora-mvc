@@ -10,6 +10,8 @@ Changes accepted after `1.0.0a9` belong here until the next version is prepared.
 
 - Share database readiness and migration eligibility checks across database commands while preserving command-specific requirements.
 - Improve database diagnostics and graceful command interruption handling.
+- Simplify internal database import boundaries without changing the public API.
+- Strengthen automated lint and source-architecture checks.
 
 ## Fixed
 
@@ -17,5 +19,9 @@ Changes accepted after `1.0.0a9` belong here until the next version is prepared.
 - Allow supported additive server migrations when existing extended foreign-key relationships remain unchanged.
 - Support PostgreSQL 18 NOT NULL catalog entries without weakening constraint verification.
 - Improve initialization readiness reporting, including pending integrated database sessions.
+- Reject malformed CSRF tokens and invalid Unicode password inputs safely.
+- Fall back to a safe local return path for malformed UTF-8 login queries.
+- Permit ordinary MySQL column additions with verified foreign-key supporting indexes.
+- Preserve application cache and Vary headers when remembering a locale.
 
 ## Removed or retired

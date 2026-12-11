@@ -6,6 +6,7 @@ import json
 import pytest
 
 from aurora.core.application import Application
+from aurora.core.response import Response
 
 
 def exchange(app, path, *, method="GET", cookie=None, query=b"", scheme="http"):
@@ -134,3 +135,24 @@ def test_policy_configuration_and_validation(tmp_path):
     config.write_text(json.dumps({"application": {"locale_entry_policy": "invalid"}}))
     with pytest.raises(ValueError):
         Application.from_config(config)
+
+@pytest.mark.parametrize(
+    "original, expected",
+    [
+        ({"vary": "Accept-Encoding"}, b"Accept-Encoding, Cookie"),
+        ({"Vary": "Origin, cookie"}, b"Origin, cookie"),
+        ({"Vary": "*"}, b"*"),
+        ({"Vary": "Origin", "vary": "Accept-Encoding"}, b"Origin, Accept-Encoding, Cookie"),
+    ],
+)
+def test_remembered_preference_preserves_response_cache_headers(original, expected):
+    app = localized("remembered", "lang")
+    app.add_route(
+        "/headers/",
+        lambda request: Response("ok", headers={**original, "cache-control": "no-cache"}),
+    )
+    status, headers, body = exchange(app, "/en/headers/")
+    assert (status, body) == (200, b"ok")
+    assert headers[b"vary"] == expected
+    assert headers[b"cache-control"] == b"no-cache, private, no-store"
+    assert b"lang=en" in headers[b"set-cookie"]

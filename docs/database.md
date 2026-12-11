@@ -210,7 +210,9 @@ aurora db history --database shop
 
 Migrations are **forward-only**. Successful changes record a complete schema snapshot and a successor history entry. Aurora does not offer a public rollback command.
 
-Changes are reviewed against the selected model declarations, recorded predecessor, actual physical schema, and relevant indexes and constraints. Supported changes include selected additions, field edits, and guarded constraint or removal operations. Eligibility depends on the backend, existing data, and detected dependencies. Aurora refuses combinations or physical states it cannot verify safely.
+Changes are reviewed against the selected model declarations, recorded predecessor, actual physical schema, and relevant indexes and constraints. Supported changes include selected additions, field edits, and guarded constraint or removal operations. Eligibility depends on the backend, existing data, and detected dependencies. Aurora refuses combinations or physical states it cannot verify safely. A pure
+ordinary MySQL column addition can retain a verified canonical single-column
+foreign-key supporting index; arbitrary indexed-table changes remain restricted.
 
 ### Keep sessions in your application database
 
