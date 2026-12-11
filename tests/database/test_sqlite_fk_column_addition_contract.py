@@ -232,3 +232,38 @@ def test_default_can_be_removed_without_rewriting_existing_rows(tmp_path, monkey
         assert db.execute("SELECT COUNT(*) FROM __migrations__").fetchone() == (3,)
     assert main(["db", "check"]) == 0
     assert "UP_TO_DATE" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("nullable,populated,expected", [
+    (True, True, 2), (False, False, 2), (False, True, 3),
+])
+def test_new_referenced_column_readiness_matches_migration(
+    tmp_path, monkeypatch, nullable, populated, expected
+):
+    model = _project(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    assert main(["db", "init", "--confirm", "yes"]) == 0
+    database = tmp_path / "data.sqlite3"
+    if populated:
+        with sqlite3.connect(database) as db:
+            db.execute("INSERT INTO users(id) VALUES(1)")
+            db.execute("INSERT INTO messages(id,user_id,title) VALUES(1,1,'keep')")
+    before = database.read_bytes()
+    _add(model, f"column(int, reference='Users.id', not_null={not nullable})")
+    assert main(["db", "check"]) == expected
+    assert database.read_bytes() == before
+    if expected == 3:
+        with pytest.raises(SystemExit) as failure:
+            main(["db", "migrate", "--confirm", "yes"])
+        assert failure.value.code == 1
+        assert database.read_bytes() == before
+        return
+    assert main(["db", "migrate", "--confirm", "yes"]) == 0
+    with sqlite3.connect(database) as db:
+        assert db.execute("PRAGMA foreign_key_check").fetchall() == []
+        assert any(row[3] == "visits" for row in db.execute("PRAGMA foreign_key_list(messages)"))
+        assert db.execute("SELECT title FROM messages").fetchall() == ([("keep",)] if populated else [])
+        assert db.execute("SELECT count(*) FROM __migrations__").fetchone() == (2,)
+        read_history(db, tmp_path, database)
+    assert main(["db", "check"]) == 0
+    assert main(["db", "migrate", "--confirm", "yes"]) == 0

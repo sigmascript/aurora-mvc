@@ -19,7 +19,7 @@ from aurora.core.project_policy import project_is_production
 
 from .migration_coordination import _PG_LOCK_KEY, migration_lock
 from .schema import create_table_sql, validate_init_models
-from .schema_inspection import inspect_table
+from .schema_inspection import _POSTGRES_CONSTRAINT_INVENTORY, inspect_table
 from .schema_planning import plan_schema
 from .migration_history import history_table, read_history
 from .initialization import _write_snapshot
@@ -159,7 +159,7 @@ def _verify_removal_constraints(connection, table, outgoing_foreign_key_count):
     else:
         constraints = connection.fetch_all(
             "SELECT contype AS kind FROM pg_catalog.pg_constraint "
-            "WHERE conrelid=to_regclass(:table)",
+            "WHERE conrelid=to_regclass(:table)" + _POSTGRES_CONSTRAINT_INVENTORY,
             {"table": table},
         )
         expected = ["p"] + ["f"] * outgoing_foreign_key_count

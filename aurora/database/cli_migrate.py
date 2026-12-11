@@ -121,7 +121,6 @@ def run_model_migration(args):
     prepare_schema_record(root, db_file, models)
     from .migration_execution import sqlite_migrate_additions as migrate_additions
     from .migration_history import sqlite_has_forward_history as has_forward_history
-    from .migration_history import sqlite_read_history as read_history
 
     with closing(sqlite3.connect(db_file.as_uri() + "?mode=ro", uri=True)) as observed:
         forward = has_forward_history(observed)
@@ -195,208 +194,12 @@ def run_model_migration(args):
         from .schema import validate_init_models
 
         models = validate_init_models(models, dialect="sqlite", allow_extended=True)
-        # Inspection and approval precede every schema-writing connection.
-        from .schema_planning import plan_schema
+        from .migration_review import review_sqlite_forward_change
 
-        with Connection(
-            sqlite3.connect(db_file.as_uri() + "?mode=ro", uri=True), "sqlite"
-        ) as checked:
-            _, prior = read_history(checked._raw, root, db_file)
-            prior_tables = {entry["name"] for entry in prior["models"]}
-            removed_tables = prior_tables - {model.__table_name__ for model in models}
-            removal = None
-            if removed_tables:
-                from .migration_review import review_table_removal
-
-                added_tables = {model.__table_name__ for model in models} - prior_tables
-                removal = review_table_removal(
-                    checked._raw,
-                    root,
-                    db_file,
-                    models,
-                    allow_new_tables=bool(added_tables),
-                )
-            trusted_indexes = {
-                item["name"]
-                for item in prior["physical_schema"]
-                if item["type"] == "index" and item["sql"] is not None
-            }
-            plans = [
-                plan_schema(checked, model, models=models, trusted_indexes=trusted_indexes)
-                for model in models
-            ]
-            changes = [change for plan in plans for change in plan.changes]
-            if any(
-                field.model_reference
-                or field.on_update != "NO ACTION"
-                or field.on_delete != "NO ACTION"
-                for model in models
-                for field in model.__columns__.values()
-            ):
-                if not changes and not removed_tables and not any(plan.warnings for plan in plans):
-                    from .constraints import matches_models_with_indexes
-
-                    matches_models_with_indexes(checked._raw, models)
-                    return finish_noop()
-                # Existing relationships may remain untouched during an
-                # ordinary column addition or a separately verified default edit.
-                if any(plan.warnings for plan in plans if plan.exists) or any(
-                    change.kind
-                    not in (
-                        "missing_column",
-                        "default_mismatch",
-                        "type_mismatch",
-                        "nullability_mismatch",
-                        "unique_mismatch",
-                        "foreign_key_mismatch",
-                        "foreign_key_action_mismatch",
-                        "create_table",
-                        "extra_column",
-                    )
-                    for change in changes
-                ):
-                    raise ValueError(
-                        "Schema transition with foreign keys includes unsupported changes; no database changes made"
-                    )
-            if any(plan.warnings and plan.exists for plan in plans):
-                raise ValueError("Unsupported schema drift; migration refused")
-            # Reject unsafe additions during read-only preflight, before the
-            # confirmation prompt. Apply this consistently to FK and plain tables.
-            from .migration_execution import _sqlite_additive_column_sql
-
-            required_empty_addition = False
-
-            for plan in plans:
-                model = next(model for model in models if model.__table_name__ == plan.table)
-
-                for change in plan.changes:
-                    if change.kind != "missing_column":
-                        continue
-
-                    field = model.__columns__[change.column]
-                    requires_empty_table = not field.nullable and field.default is None
-                    if requires_empty_table:
-                        table_name = '"' + plan.table.replace('"', '""') + '"'
-                        if checked._raw.execute(f"SELECT 1 FROM {table_name} LIMIT 1").fetchone():
-                            raise ValueError(
-                                f"Cannot add {plan.table}.{change.column}: "
-                                "the column must be nullable or have a database default, "
-                                "and cannot introduce a new constraint"
-                            )
-
-                    try:
-                        _sqlite_additive_column_sql(
-                            model,
-                            change.column,
-                            allow_empty_required=requires_empty_table,
-                        )
-                    except ValueError as exc:
-                        raise ValueError(
-                            f"Cannot add {plan.table}.{change.column}: "
-                            "a new key or unsupported constraint needs separate review"
-                        ) from exc
-
-                    required_empty_addition |= requires_empty_table
-        # A removal or table rebuild needs its own physical-data review;
-        # the additive planner alone does not authorize either operation.
-        column_removal = None
-        mixed_removal = bool(
-            changes
-            and any(change.kind == "extra_column" for change in changes)
-            and any(change.kind != "extra_column" for change in changes)
-        )
-        if changes and any(change.kind == "extra_column" for change in changes) and removal is None:
-            from .migration_review import review_column_removal
-
-            with closing(sqlite3.connect(db_file.as_uri() + "?mode=ro", uri=True)) as checked:
-                column_removal = review_column_removal(
-                    checked, root, db_file, models, allow_mixed=mixed_removal
-                )
-        edit = None
-        ordinary_edit = None
-        length_edit = None
-        table_transition = None
-        if (
-            changes
-            and (
-                len(changes) > 1
-                or required_empty_addition
-                or changes[0].kind in ("foreign_key_mismatch", "foreign_key_action_mismatch")
-            )
-            and all(
-                change.kind
-                in (
-                    "type_mismatch",
-                    "default_mismatch",
-                    "nullability_mismatch",
-                    "unique_mismatch",
-                    "foreign_key_mismatch",
-                    "foreign_key_action_mismatch",
-                    "missing_column",
-                    "extra_column",
-                )
-                for change in changes
-            )
-        ):
-            from .migration_review import review_table_transition
-
-            with closing(sqlite3.connect(db_file.as_uri() + "?mode=ro", uri=True)) as checked:
-                table_transition = review_table_transition(checked, root, db_file, models)
-        if len(changes) == 1 and changes[0].kind == "unique_mismatch":
-            from .migration_review import review_unique_change
-
-            with closing(sqlite3.connect(db_file.as_uri() + "?mode=ro", uri=True)) as checked:
-                ordinary_edit = review_unique_change(checked, root, db_file, models)
-        if len(changes) == 1 and changes[0].kind == "type_mismatch":
-            from .migration_review import review_length_change
-
-            with closing(sqlite3.connect(db_file.as_uri() + "?mode=ro", uri=True)) as checked:
-                length_edit = review_length_change(checked, root, db_file, models)
-        if len(changes) == 1 and changes[0].kind == "nullability_mismatch":
-            from .migration_review import review_nullability_change
-
-            with closing(sqlite3.connect(db_file.as_uri() + "?mode=ro", uri=True)) as checked:
-                ordinary_edit = review_nullability_change(checked, root, db_file, models)
-        if len(changes) == 1 and changes[0].kind == "default_mismatch":
-            from .migration_review import review_default_change
-
-            with closing(sqlite3.connect(db_file.as_uri() + "?mode=ro", uri=True)) as checked:
-                ordinary_edit = review_default_change(checked, root, db_file, models)
-        supported_edits = {
-            "type_mismatch",
-            "nullability_mismatch",
-            "default_mismatch",
-            "unique_mismatch",
-            "foreign_key_mismatch",
-            "foreign_key_action_mismatch",
-        }
-        if (
-            ordinary_edit is None
-            and length_edit is None
-            and table_transition is None
-            and changes
-            and all(change.kind in supported_edits for change in changes)
-        ):
-            with Connection(
-                sqlite3.connect(db_file.as_uri() + "?mode=ro", uri=True), "sqlite"
-            ) as checked:
-                edit = sqlite_column_edit_proposal(
-                    checked,
-                    models,
-                    args.database,
-                    db_file,
-                    forward=True,
-                )
-        if (
-            changes
-            and edit is None
-            and ordinary_edit is None
-            and length_edit is None
-            and table_transition is None
-            and column_removal is None
-            and any(change.kind not in ("missing_column", "create_table") for change in changes)
-        ):
-            raise ValueError("Unsupported model change; database unchanged")
+        (
+            plans, changes, removal, column_removal, edit, ordinary_edit,
+            length_edit, table_transition,
+        ) = review_sqlite_forward_change(root, db_file, models, args.database)
         # Destructive table and column paths keep their separate confirmations,
         # including target-specific authorization when stored values exist.
         if removal is not None:
@@ -1562,11 +1365,14 @@ def _run_forward_migration(
         _mysql_database_identity if connection.dialect == "mysql" else _postgres_database_identity
     )
     identity = identity_fn(connection, parsed)
+    from .migration_review import server_forward_change_kind
+
+    kind = server_forward_change_kind(latest["models"], declared)
     # A model-declared existing-column UNIQUE change has its own independent
     # data/dependency reviewer. Never allow arbitrary drift into this path.
-    from .constraints import is_single_unique_model_delta, run_unique_change
+    from .constraints import run_unique_change
 
-    if is_single_unique_model_delta(latest["models"], declared):
+    if kind == "unique":
         return run_unique_change(
             args,
             connection,
@@ -1578,15 +1384,14 @@ def _run_forward_migration(
             config.resolve(args.database),
         )
     # One missing model table: reviewed, optional-backup destructive transition.
-    from .table_operations import run_table_removal, single_table_removal
+    from .table_operations import run_table_removal
 
-    if single_table_removal(latest["models"], declared):
+    if kind == "table_removal":
         return run_table_removal(args, connection, models, root, args.database, identity, parsed)
     # PostgreSQL commits mixed DDL together. MySQL uses reviewed CREATE-first
     # operations and refuses automatic retries after uncertain partial DDL.
-    from .table_operations import mixed_table_transition
 
-    if mixed_table_transition(latest["models"], declared):
+    if kind == "mixed_tables":
         return run_table_removal(
             args,
             connection,
@@ -1599,15 +1404,15 @@ def _run_forward_migration(
         )
     # A single-table add+remove is two intentional operations, never a rename.
     # One reviewed ALTER and one history successor avoid intermediate MySQL DDL.
-    from .column_operations import run_mixed_columns, single_mixed_column_delta
+    from .column_operations import run_mixed_columns
 
-    if single_mixed_column_delta(latest["models"], declared):
+    if kind == "mixed_columns":
         return run_mixed_columns(args, connection, models, root, args.database, identity, parsed)
     # A model-only missing column is a removal, never an inferred rename.
     # Route only the narrow PostgreSQL capability to independent data/risk review.
-    from .column_operations import run_pg_column_removal, single_column_removal
+    from .column_operations import run_pg_column_removal
 
-    if single_column_removal(latest["models"], declared):
+    if kind == "column_removal":
         if connection.dialect == "mysql":
             from .column_operations import run_mysql_column_removal
 
@@ -1617,9 +1422,9 @@ def _run_forward_migration(
         return run_pg_column_removal(
             args, config, connection, models, root, args.database, identity, parsed
         )
-    from .foreign_keys import run_fk, single_fk_delta
+    from .foreign_keys import run_fk
 
-    if single_fk_delta(latest["models"], declared):
+    if kind == "foreign_key":
         return run_fk(
             args,
             connection,

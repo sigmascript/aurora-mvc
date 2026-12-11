@@ -267,15 +267,13 @@ def _database_failure(exc, args, action):
         )
 
     # Only Aurora-owned, exact-match validation messages may supply further hints.
-    # Unrecognized exception text must remain hidden.
     if type(exc) is ValueError:
+        from aurora.database.schema import model_validation_reason
+
+        reason = model_validation_reason(exc)
+        if reason:
+            return f"aurora: Database {action} refused: {reason} No database changes were made.\n"
         detail = str(exc)
-        if detail == "Unknown model-qualified foreign-key target":
-            return (
-                f"aurora: Database {action} refused: foreign-key target model is not "
-                "in the selected database model set. Check reference= and aurora_models.json. "
-                "No database changes were made.\n"
-            )
         if detail == (
             "Existing SQLite database is not eligible for initialization; "
             "review with 'aurora db check' and use 'aurora db migrate' "
@@ -789,6 +787,11 @@ def main(argv: list[str] | None = None) -> int:
             from aurora.database.cli_backup import run_backup
 
             return run_backup(args)
+        except KeyboardInterrupt:
+            parser.exit(
+                130,
+                "aurora: Backup interrupted. Inspect backup history and destination before retrying.\n",
+            )
         except FileExistsError:
             parser.exit(
                 1,
@@ -803,7 +806,12 @@ def main(argv: list[str] | None = None) -> int:
             # Report known-safe guidance, never raw backend exceptions: connection
             # URLs and client diagnostics can contain credentials.
             detail = str(exc).lower()
-            if "login-path" in detail:
+            if type(exc) is ValueError and str(exc) in (
+                "Existing backup evidence requires manual reconciliation",
+                "Legacy __backups__ catalog requires an explicitly reviewed transition",
+            ):
+                message = "Backup refused: existing backup evidence requires review. Run 'aurora db history --backups'."
+            elif "login-path" in detail:
                 message = "MySQL backup requires a configured --login-path on Windows."
             elif "source file does not exist" in detail:
                 message = "SQLite database file does not exist. Check the selected database."
@@ -881,6 +889,8 @@ def main(argv: list[str] | None = None) -> int:
 
         try:
             return run_model_migration(args)
+        except KeyboardInterrupt:
+            parser.exit(130, "aurora: Database command interrupted. Inspect history and run db check before retrying.\n")
         except Exception as exc:
             from aurora.database.migration_review import UnsafeTableTransition
 
@@ -943,6 +953,8 @@ def main(argv: list[str] | None = None) -> int:
 
         try:
             return run_check(args)
+        except KeyboardInterrupt:
+            parser.exit(130, "aurora: Database command interrupted. Inspect history and run db check before retrying.\n")
         except Exception as exc:
             parser.exit(1, _database_failure(exc, args, "check"))
 
@@ -958,6 +970,8 @@ def main(argv: list[str] | None = None) -> int:
 
             try:
                 return run_intent_history(args)
+            except KeyboardInterrupt:
+                parser.exit(130, "aurora: History inspection interrupted.\n")
             except Exception:
                 parser.exit(1, "aurora: SQLite intent history refused; no legacy fallback.\n")
 
@@ -965,6 +979,8 @@ def main(argv: list[str] | None = None) -> int:
 
         try:
             return run_history(args)
+        except KeyboardInterrupt:
+            parser.exit(130, "aurora: History inspection interrupted.\n")
         except Exception as exc:
             # Reuse sanitized Aurora diagnostics; never expose connection URLs.
             parser.exit(1, _database_failure(exc, args, "history"))
@@ -983,6 +999,8 @@ def main(argv: list[str] | None = None) -> int:
                 parser.exit(1, "aurora: Refusing AuroraSQL initialization in production.\n")
 
             return run_init_apply(args)
+        except KeyboardInterrupt:
+            parser.exit(130, "aurora: Database command interrupted. Inspect history and run db check before retrying.\n")
         except ValueError as exc:
             if str(exc) == "At least one model is required":
                 parser.exit(

@@ -24,6 +24,21 @@ from .migration_review import snapshot_fingerprint
 from .snapshots import _snapshot_tables
 
 
+# PostgreSQL 18 records ordinary table NOT NULL constraints in pg_constraint.
+# Keep unusual or unverified entries visible to the existing strict inventories.
+_POSTGRES_CONSTRAINT_INVENTORY = (
+    " AND NOT ((pg_constraint.contype='n' AND pg_constraint.convalidated "
+    "AND NOT pg_constraint.condeferrable AND NOT pg_constraint.condeferred "
+    "AND pg_constraint.conislocal AND pg_constraint.coninhcount=0 "
+    "AND NOT pg_constraint.connoinherit "
+    "AND COALESCE(to_jsonb(pg_constraint)->>'conenforced', 'true')='true' "
+    "AND array_length(pg_constraint.conkey, 1)=1 "
+    "AND EXISTS (SELECT 1 FROM pg_catalog.pg_attribute a "
+    "WHERE a.attrelid=pg_constraint.conrelid AND a.attnum=pg_constraint.conkey[1] "
+    "AND a.attnum>0 AND NOT a.attisdropped AND a.attnotnull)) IS TRUE)"
+)
+
+
 # The named constraint identifies the exact framework-owned schema version.
 # Never exempt a same-named application table or silently adopt a lookalike.
 _SQLITE_SESSION_DDL = (
@@ -156,7 +171,8 @@ def _server_session_table(connection):
         raise RuntimeError("Unverified PostgreSQL __sessions__ schema")
     keys = connection.fetch_all(
         "SELECT conname AS name,contype AS kind,condeferrable AS deferrable,convalidated AS validated "
-        "FROM pg_catalog.pg_constraint WHERE conrelid=to_regclass(:name)", params,
+        "FROM pg_catalog.pg_constraint WHERE conrelid=to_regclass(:name)"
+        + _POSTGRES_CONSTRAINT_INVENTORY, params,
     )
     if keys != [{"name": "aurora_sessions_v1", "kind": "p", "deferrable": False, "validated": True}]:
         raise RuntimeError("Unexpected PostgreSQL __sessions__ constraints")
@@ -1281,7 +1297,7 @@ def _verify_declared_table(connection, model, models=None):
 
         constraints = connection.fetch_all(
             "SELECT contype AS kind FROM pg_catalog.pg_constraint "
-            "WHERE conrelid=to_regclass(:table)",
+            "WHERE conrelid=to_regclass(:table)" + _POSTGRES_CONSTRAINT_INVENTORY,
             {"table": name},
         )
 

@@ -24,7 +24,7 @@ class Notes(Model):
 def catalog(monkeypatch):
     state = {"changes": ("caption", "visits", "comment"), "warnings": ()}
 
-    def fake_plan(connection, model):
+    def fake_plan(connection, model, **kwargs):
         return SchemaPlan(
             model.__table_name__,
             True,
@@ -82,7 +82,7 @@ def test_mixed_existing_column_drift_cannot_be_hidden(catalog, monkeypatch, dial
     monkeypatch.setattr(
         reviewer,
         "plan_schema",
-        lambda c, m: SchemaPlan(
+        lambda c, m, **kwargs: SchemaPlan(
             m.__table_name__,
             True,
             (
@@ -201,3 +201,32 @@ def test_mysql_text_literal_default_is_not_assumed_portable():
     with pytest.raises(ValueError, match="TEXT/BLOB defaults"):
         reviewer._add_column_statement(Text, "note", "mysql")
     assert "DEFAULT 'example'" in reviewer._add_column_statement(Text, "note", "postgresql")
+
+
+@pytest.mark.parametrize("dialect", ("mysql", "postgresql"))
+def test_independent_table_addition_with_unchanged_extended_fk(monkeypatch, dialect):
+    class Parent(Model):
+        id = column(int, primary_key=True)
+
+    class Child(Model):
+        id = column(int, primary_key=True)
+        parent_id = column(int, reference="Parent.id", on_delete="CASCADE")
+
+    class Independent(Model):
+        id = column(int, primary_key=True)
+
+    models = (Parent, Child, Independent)
+
+    def plan(connection, model, *, models):
+        assert Parent in models and Child in models and Independent in models
+        if model is Independent:
+            return SchemaPlan(model.__table_name__, False,
+                              (SchemaChange("create_table", None, "missing"),), ())
+        return SchemaPlan(model.__table_name__, True, (), ())
+
+    monkeypatch.setattr(reviewer, "plan_schema", plan)
+    proposal = reviewer.review_server_model_changes(
+        SimpleNamespace(dialect=dialect), models, "default", "verified"
+    )
+    assert proposal.operations == ({"kind": "create_table", "table": "independent"},)
+    assert len(proposal.statements) == 1

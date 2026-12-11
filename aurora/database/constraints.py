@@ -19,7 +19,7 @@ from .schema import validate_init_models
 from .migration_history import history_table, read_history
 from .initialization import _write_snapshot
 from .snapshots import schema_snapshot
-from .schema_inspection import inspect_table
+from .schema_inspection import _POSTGRES_CONSTRAINT_INVENTORY, inspect_table
 from .schema_inspection import verify_server_declared_schema
 
 
@@ -463,7 +463,7 @@ def _verify_simple_constraints(connection, table, *, existing_unique):
     else:
         kinds = connection.fetch_all(
             "SELECT contype AS kind FROM pg_catalog.pg_constraint "
-            "WHERE conrelid=to_regclass(:table)",
+            "WHERE conrelid=to_regclass(:table)" + _POSTGRES_CONSTRAINT_INVENTORY,
             {"table": table},
         )
         expected = ["p"] + (["u"] if existing_unique else [])

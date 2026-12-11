@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from contextlib import closing
 import sqlite3
 from .schema_inspection import _quote as _sqlite_quote, _catalog
-from .schema_inspection import verify_server_declared_schema
+from .schema_inspection import _POSTGRES_CONSTRAINT_INVENTORY, verify_server_declared_schema
 import re
 from uuid import uuid4
 
@@ -207,7 +207,8 @@ def _verify_remote_source(connection, before, table):
         metadata = connection.fetch_first(
             "SELECT c.relpersistence AS persistence, c.relispartition AS partitioned, "
             "c.relhassubclass AS inherited, c.relrowsecurity AS rls, "
-            "(SELECT count(*) FROM pg_catalog.pg_constraint k WHERE k.conrelid=c.oid) AS constraints, "
+            "(SELECT count(*) FROM pg_catalog.pg_constraint WHERE conrelid=c.oid"
+            + _POSTGRES_CONSTRAINT_INVENTORY + ") AS constraints, "
             "(SELECT count(*) FROM pg_catalog.pg_trigger t WHERE t.tgrelid=c.oid AND NOT t.tgisinternal) AS triggers, "
             "(SELECT count(*) FROM pg_catalog.pg_inherits h WHERE h.inhrelid=c.oid) AS parents "
             "FROM pg_catalog.pg_class c WHERE c.oid=to_regclass(:table) AND c.relkind='r'",
@@ -549,7 +550,7 @@ def execute_server_forward_migration(
         # reconciliation rather than suggesting a safe automatic retry.
         try:
             connection.execute_write(fresh.statements[0])
-            verify_server_declared_schema(connection, models, history_tables={history_name})
+            verify_server_declared_schema(connection, models, history_tables={history_name}, allow_extended=True)
             snapshot = _write_snapshot(connection, root, alias, models, title)
             record = {
                 "id": len(rows) + 1,

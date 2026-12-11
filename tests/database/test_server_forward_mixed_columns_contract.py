@@ -8,6 +8,7 @@ import pytest
 
 from aurora.database import connections as _identity_module
 from aurora.database import column_operations as mixed
+from aurora.database.migration_review import server_forward_change_kind
 from aurora.database.schema_inspection import ColumnInfo, TableInfo
 
 
@@ -164,14 +165,13 @@ def test_noninteractive_refused(monkeypatch, dialect):
         )
 
 
-def test_dispatch_single_mixed_is_before_single_column_removal():
-    from pathlib import Path
+def test_dispatch_distinguishes_mixed_change_from_column_removal():
+    old, new = schemas()
+    assert server_forward_change_kind(old, new) == "mixed_columns"
 
-    source = Path(__file__).resolve().parents[2] / "aurora/database/cli_migrate.py"
-    contents = source.read_text()
-    assert contents.index("if single_mixed_column_delta(") < contents.index(
-        "if single_column_removal("
-    )
+    removal = deepcopy(old)
+    removal[0]["columns"].pop()
+    assert server_forward_change_kind(old, removal) == "column_removal"
 
 
 @pytest.mark.parametrize("dialect", ["mysql", "postgresql"])

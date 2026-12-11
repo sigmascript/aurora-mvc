@@ -3,6 +3,7 @@
 import json
 import sqlite3
 
+import pytest
 from test_sqlite_coherent_table_transition_contract import assert_history, index, insert, project
 
 from aurora.cli import main
@@ -95,8 +96,6 @@ def test_rename_refused_when_model_source_is_ambiguous(tmp_path, monkeypatch, ca
         )
     )
     change = _changes(tmp_path, {"rename_columns": {"messages": {"user_id": "owner_id"}}})
-    import pytest
-
     with pytest.raises(SystemExit) as error:
         main(["db", "migrate", "-c", str(change), "--confirm", "yes"])
     assert error.value.code == 1
@@ -157,8 +156,6 @@ def test_declining_rename_keeps_python_model_and_db_untouched(tmp_path, monkeypa
 
 
 def test_rename_rollback_restores_source_when_history_record_fails(tmp_path, monkeypatch):
-    import pytest
-
     from aurora.database import migration_history
 
     model = project(tmp_path)
@@ -184,17 +181,26 @@ def test_model_only_rename_like_edit_is_not_inferred(tmp_path, monkeypatch, caps
     model = project(tmp_path)
     monkeypatch.chdir(tmp_path)
     assert main(["db", "init", "--confirm", "yes"]) == 0
+    database = tmp_path / "data.sqlite3"
+    before = database.read_bytes()
+
     model.write_text(model.read_text().replace("user_id = column", "owner_id = column"))
-    assert main(["db", "check"]) == 2
+    assert main(["db", "check"]) == 3
     result = capsys.readouterr().out
     assert "[missing_column] owner_id" in result
     assert "[extra_column] user_id" in result
+    assert "foreign-key dependency" in result
+    assert database.read_bytes() == before
+
+    with pytest.raises(SystemExit) as failure:
+        main(["db", "migrate", "--confirm", "yes"])
+    assert failure.value.code == 1
+    assert database.read_bytes() == before
+    assert_history(tmp_path, 1)
 
 
 def test_source_edited_after_review_is_not_overwritten(tmp_path, monkeypatch):
     import builtins
-
-    import pytest
 
     model = project(tmp_path)
     monkeypatch.chdir(tmp_path)

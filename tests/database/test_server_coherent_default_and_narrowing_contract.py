@@ -19,7 +19,7 @@ def catalog(monkeypatch):
         "kinds": [("default_mismatch", "visits")],
     }
 
-    def plan(connection, model):
+    def plan(connection, model, **kwargs):
         return SchemaPlan(
             model.__table_name__,
             True,

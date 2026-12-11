@@ -238,3 +238,100 @@ def test_invalid_alias_does_not_echo_connection_string(tmp_path, monkeypatch, ca
     selection = "mysql+pymysql://user:private-password@host/data"
     assert main(["db", "check", "--database", selection]) == 3
     assert "private-password" not in capsys.readouterr().out
+
+
+def test_check_reports_pending_sessions_without_writes(tmp_path, monkeypatch, capsys):
+    _mvc_models(tmp_path, relationship=True)
+    monkeypatch.chdir(tmp_path)
+    assert main(["db", "init", "--confirm", "yes"]) == 0
+    capsys.readouterr()
+    database = tmp_path / "data.sqlite3"
+    before = database.read_bytes()
+    (tmp_path / "aurora_config.json").write_text(json.dumps({
+        "production": False,
+        "default_database": "data",
+        "sessions": {"enabled": True, "backend": "integrated", "database": "data",
+                     "secure": False, "samesite": "Lax"},
+    }))
+
+    assert main(["db", "check"]) == 0
+    output = capsys.readouterr().out
+    assert "integrated sessions are pending" in output
+    assert "Next: aurora db init" in output
+    assert database.read_bytes() == before
+    assert main(["db", "init", "--confirm", "yes"]) == 0
+    with sqlite3.connect(database) as raw:
+        assert raw.execute("SELECT COUNT(*) FROM __sessions__").fetchone() == (0,)
+        assert raw.execute("SELECT COUNT(*) FROM __migrations__").fetchone() == (1,)
+
+
+def test_history_and_backup_remain_available_with_invalid_model(tmp_path, monkeypatch, capsys):
+    _mvc_models(tmp_path, relationship=True)
+    monkeypatch.chdir(tmp_path)
+    assert main(["db", "init", "--confirm", "yes"]) == 0
+    model = tmp_path / "models" / "Messages.py"
+    model.write_text(model.read_text().replace("Users.id", "Unknown.id"))
+    database = tmp_path / "data.sqlite3"
+    before = database.read_bytes()
+    assert main(["db", "check"]) == 3
+    assert main(["db", "history"]) == 0
+    assert database.read_bytes() == before
+    assert main(["db", "backup"]) == 0
+    assert main(["db", "history", "--backups"]) == 0
+    assert "Recorded backups: 1" in capsys.readouterr().out
+    with sqlite3.connect(database) as raw:
+        assert raw.execute("SELECT COUNT(*) FROM __migrations__").fetchone() == (1,)
+
+
+@pytest.mark.parametrize("command", ["backup", "history"])
+def test_database_inspection_interrupt_is_graceful(tmp_path, monkeypatch, capsys, command):
+    from aurora.database import cli_backup, cli_history
+
+    _mvc_models(tmp_path, relationship=False)
+    monkeypatch.chdir(tmp_path)
+
+    def interrupted(*args):
+        raise KeyboardInterrupt
+
+    module = cli_backup if command == "backup" else cli_history
+    monkeypatch.setattr(module, "run_" + command, interrupted)
+    with pytest.raises(SystemExit) as stopped:
+        main(["db", command])
+    assert stopped.value.code == 130
+    assert "interrupted" in capsys.readouterr().err.lower()
+    assert not (tmp_path / "data.sqlite3").exists()
+
+
+@pytest.mark.parametrize("code,expected", [(1049, 0), (1045, 3)])
+def test_server_check_distinguishes_missing_from_authentication(
+    tmp_path, monkeypatch, capsys, code, expected
+):
+    from aurora.database.configuration import DatabaseConfiguration
+
+    _mvc_models(tmp_path, relationship=False)
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "aurora_databases.json").write_text(json.dumps({
+        "databases": {"data": {"engine": "mysql", "username": "app"}}
+    }))
+    driver_error = type("OperationalError", (Exception,), {"__module__": "pymysql.err"})
+
+    def fail(*args):
+        raise driver_error(code, "private-secret")
+
+    monkeypatch.setattr(DatabaseConfiguration, "connect", fail)
+    assert main(["db", "check"]) == expected
+    output = capsys.readouterr().out
+    assert ("READY" if expected == 0 else "BLOCKED") in output
+    assert "private-secret" not in output
+
+
+def test_invalid_model_import_is_blocked_without_echoing_exception(tmp_path, monkeypatch, capsys):
+    _mvc_models(tmp_path, relationship=False)
+    monkeypatch.chdir(tmp_path)
+    model = tmp_path / "models" / "Users.py"
+    model.write_text("raise RuntimeError('private-secret')\n")
+    assert main(["db", "check"]) == 3
+    output = capsys.readouterr().out
+    assert "BLOCKED" in output
+    assert "private-secret" not in output
+    assert not (tmp_path / "data.sqlite3").exists()

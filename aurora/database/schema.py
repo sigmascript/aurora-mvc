@@ -340,3 +340,14 @@ def validate_init_models(models, dialect="sqlite", *, allow_extended=False):
             deps.difference_update(ready)
 
     return tuple(ordered)
+
+
+def model_validation_reason(error):
+    """Return a credential-safe explanation for recognized FK declarations."""
+    return {
+        "Unknown model-qualified foreign-key target": "Foreign-key target model is not selected. Check aurora_models.json and reference=.",
+        "Foreign key references a table outside the selected model set": "Foreign-key target table is not selected. Check aurora_models.json.",
+        "Foreign-key target must be a primary or unique column": "Foreign-key target must be a primary or unique column.",
+        "Foreign-key target type mismatch": "Foreign-key column type does not match its target.",
+        "Foreign key SQL column declarations do not match": "Foreign-key SQL column declarations do not match.",
+    }.get(str(error))

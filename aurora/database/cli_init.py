@@ -246,7 +246,31 @@ def _sqlite_init_path(parsed, base_dir):
 
     if target.is_symlink() or (target.exists() and not target.is_file()):
         raise ValueError("SQLite initialization requires an ordinary database file")
+    if not target.exists() and not target.parent.is_dir():
+        raise ValueError("New SQLite file creation requires an existing directory")
     return target
+
+
+def _validate_initial_models(models, dialect):
+    """Validate declarations and reserved table names before provisioning."""
+    from . import migration_history
+    from .schema import validate_init_models
+
+    models = validate_init_models(models, dialect=dialect, allow_extended=True)
+    reserved = {
+        migration_history.TABLE,
+        migration_history.LEGACY_TABLE,
+        migration_history.SQLITE_BACKUP_TABLE,
+    }
+    if dialect == "sqlite":
+        reserved.update(migration_history._SQLITE_OLD)
+    if any(
+        model.__table_name__ in reserved
+        or (dialect != "sqlite" and model.__table_name__.startswith("aurorasql_"))
+        for model in models
+    ):
+        raise ValueError("Model table name is reserved for migration history")
+    return models
 
 
 def _integrated_sessions_selected(root, alias, config):
@@ -267,12 +291,10 @@ def run_init_check(args):
     """Inspect whether initialization is safe without applying schema changes."""
     config, base_dir = _load_config(args.config)
     refs, models = _select_models(args, base_dir)
-    from .schema import validate_init_models
-
     url = config.resolve(args.database)
     parsed = urlsplit(url)
     dialect = _dialect_for_init_scheme(parsed.scheme)
-    models = validate_init_models(models, dialect=dialect, allow_extended=True)
+    models = _validate_initial_models(models, dialect)
     integrated_sessions = _integrated_sessions_selected(base_dir, args.database, config)
 
     if parsed.scheme in ("sqlite", "sqlite+pysqlite"):
@@ -629,13 +651,9 @@ def run_init_apply(args):
             or (scheme == "postgresql+psycopg" and is_verified_missing_postgres(error, url))
         ):
             raise
-        from .schema import validate_init_models
-
         _, models = _select_models(args, Path(args.config).resolve().parent)
-        models = validate_init_models(
-            models,
-            dialect="mysql" if scheme.startswith("mysql") else "postgresql",
-            allow_extended=True,
+        models = _validate_initial_models(
+            models, "mysql" if scheme.startswith("mysql") else "postgresql"
         )
         integrated = _integrated_sessions_selected(Path(args.config).resolve().parent, args.database, config)
         created = provision_database(
@@ -691,14 +709,12 @@ def _run_init_apply_existing(args):
     """Initialize a verified existing database using the original guarded path."""
     config, base_dir = _load_config(args.config)
     refs, models = _select_models(args, base_dir)
-    from .schema import validate_init_models
-
     url = config.resolve(args.database)
     parsed = urlsplit(url)
     integrated_sessions = _integrated_sessions_selected(base_dir, args.database, config)
 
     if parsed.scheme == "postgresql+psycopg":
-        models = validate_init_models(models, dialect="postgresql", allow_extended=True)
+        models = _validate_initial_models(models, "postgresql")
 
         with config.connect(args.database) as connection:
             identity = _postgres_database_identity(connection, parsed)
@@ -743,7 +759,7 @@ def _run_init_apply_existing(args):
         return 0
 
     if parsed.scheme == "mysql+pymysql":
-        models = validate_init_models(models, dialect="mysql", allow_extended=True)
+        models = _validate_initial_models(models, "mysql")
 
         with config.connect(args.database) as connection:
             identity = _mysql_database_identity(connection, parsed)
@@ -790,7 +806,7 @@ def _run_init_apply_existing(args):
     if parsed.scheme not in ("sqlite", "sqlite+pysqlite"):
         raise ValueError("Guarded initialization is not enabled for this database driver")
 
-    models = validate_init_models(models, dialect="sqlite", allow_extended=True)
+    models = _validate_initial_models(models, "sqlite")
 
     db_file = _sqlite_init_path(parsed, base_dir)
 
@@ -799,9 +815,6 @@ def _run_init_apply_existing(args):
     simple_confirm = args.approve is None and confirm_value in ("yes", "y")
     interactive = args.approve is None and confirm_value is None
     create_file = not db_file.exists()
-
-    if create_file and not db_file.parent.is_dir():
-        raise ValueError("New SQLite file creation requires an existing directory")
 
     if create_file and not (simple_confirm or interactive):
         raise ValueError("New SQLite file creation requires approval")

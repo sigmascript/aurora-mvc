@@ -68,7 +68,7 @@ def test_casted_postgresql_default_can_be_replaced_and_is_digest_bound(monkeypat
     monkeypatch.setattr(
         review,
         "plan_schema",
-        lambda _conn, model: SchemaPlan(
+        lambda _conn, model, **kwargs: SchemaPlan(
             model.__table_name__, True, (SchemaChange("default_mismatch", "visits", ""),), ()
         ),
     )

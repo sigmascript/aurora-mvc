@@ -326,6 +326,30 @@ def test_outgoing_foreign_key_is_not_treated_as_a_surviving_dependency(monkeypat
     assert len(digest) == 64
 
 
+def test_postgres_unverified_not_null_constraint_remains_blocking():
+    class ConstraintCatalog:
+        dialect = "postgresql"
+
+        def fetch_all(self, sql, params=None):
+            assert "pg_constraint.contype='n'" in sql
+            assert "pg_constraint.convalidated" in sql
+            assert "a.attnotnull" in sql
+            return [{"kind": "p"}, {"kind": "n"}]
+
+        def fetch_first(self, sql, params=None):
+            return {
+                "persistence": "p",
+                "partitioned": False,
+                "inherited": False,
+                "rls": False,
+                "triggers": 0,
+                "parents": 0,
+            }
+
+    with pytest.raises(ValueError, match="unsupported constraints"):
+        removal._verify_removal_constraints(ConstraintCatalog(), "child", 0)
+
+
 @pytest.mark.parametrize("dialect", ["mysql", "postgresql"])
 def test_incoming_dependency_refuses_even_with_outgoing_foreign_key(monkeypatch, dialect):
     connection, models = setup(monkeypatch, dialect, dependencies=True)

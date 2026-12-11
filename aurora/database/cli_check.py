@@ -10,7 +10,7 @@ import importlib.util
 import json
 import sqlite3
 import sys
-from contextlib import closing, contextmanager
+from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
@@ -328,43 +328,27 @@ def run_plan(args, *, public_check=False):
                     recorded_tables = {item["name"] for item in recorded["models"]}
                     selected_tables = {model.__table_name__ for model in models}
                     missing_model_identities = sorted(recorded_tables - selected_tables)
-                    if (
-                        public_check
-                        and not missing_model_identities
-                        and any(plan.changes for plan in plans)
-                        and all(
-                            change.kind == "extra_column"
-                            for plan in plans
-                            for change in plan.changes
+                    if public_check:
+                        from .migration_review import (
+                            migration_review_reason,
+                            review_sqlite_forward_change,
                         )
-                    ):
-                        from .migration_review import review_column_removal
 
                         try:
-                            reviewed = review_column_removal(
-                                connection._raw, base_dir, db_file, models
+                            _, _, removal, columns, _, _, _, _ = review_sqlite_forward_change(
+                                base_dir, db_file, models, args.database
                             )
-                            column_removal_review = [
-                                {"table": table, "column": column, "values": count}
-                                for table, column, count, _ in reviewed
-                            ]
+                            if removal is not None:
+                                target, count, _ = removal
+                                table_removal_review = {"table": target, "rows": count}
+                                missing_model_identities = []
+                            if columns is not None:
+                                column_removal_review = [
+                                    {"table": table, "column": column, "values": count}
+                                    for table, column, count, _ in columns
+                                ]
                         except (ValueError, RuntimeError) as error:
-                            server_review_warning = f"Column removal refused: {error}"
-                    if (
-                        public_check
-                        and missing_model_identities
-                        and not any(plan.changes for plan in plans)
-                    ):
-                        from .migration_review import review_table_removal
-
-                        try:
-                            target, count, _ = review_table_removal(
-                                connection._raw, base_dir, db_file, models
-                            )
-                            table_removal_review = {"table": target, "rows": count}
-                            missing_model_identities = []
-                        except (ValueError, RuntimeError) as error:
-                            server_review_warning = f"Table removal refused: {error}"
+                            server_review_warning = migration_review_reason(error)
                 except (RuntimeError, ValueError) as error:
                     history_verified = False
                     missing_model_identities = [str(error)]
@@ -627,7 +611,7 @@ def run_plan(args, *, public_check=False):
             print("  [REVIEW] Server execution remains disabled pending backend safety acceptance")
 
         if server_review_warning is not None:
-            print(f"  [REVIEW] Server migration proposal refused: {server_review_warning}")
+            print(f"  [REVIEW] Migration proposal refused: {server_review_warning}")
 
         print("No migration has been approved or executed.")
 
@@ -635,6 +619,34 @@ def run_plan(args, *, public_check=False):
         return 3 if uncertain else 2 if drift else 0
 
     return 0
+
+
+def _print_readiness(args, status, reason=None, *, init_command=None, sessions=None):
+    """Present initialization facts without implying approval to write."""
+    report = {
+        "backend": "aurorasql",
+        "database_alias": args.database,
+        "status": status,
+        "read_only": True,
+    }
+    if reason:
+        report["reason"] = reason
+    if sessions:
+        report["integrated_sessions"] = sessions
+    if args.format == "json":
+        print(json.dumps(report, indent=2, sort_keys=True))
+    else:
+        print(f"Database: {args.database} (AuroraSQL; advisory only)")
+        if status == "READY":
+            print("Schema status: READY for initialization review")
+        else:
+            print(f"Schema status: {status}")
+        if reason:
+            print(reason)
+        if init_command:
+            print(f"Next: {init_command} (requires review and confirmation).")
+        print("No database or schema changes were made.")
+    return 3 if status == "BLOCKED" else 0
 
 
 def run_check(args):
@@ -668,218 +680,160 @@ def run_check(args):
     init_command = "aurora db init"
     if getattr(args, "database_explicit", True) or len(config.names()) > 1:
         init_command += f" --database {args.database}"
-    refs, models = _select_models(args, base_dir)
+    try:
+        refs, models = _select_models(args, base_dir)
+    except Exception as error:
+        from aurora.cli import _database_failure
+
+        return _print_readiness(
+            args, "BLOCKED",
+            _database_failure(error, args, "check").removeprefix("aurora: ").strip(),
+        )
 
     if not refs:
-        report = {
-            "backend": "aurorasql",
-            "database_alias": args.database,
-            "status": "BLOCKED",
-            "read_only": True,
-            "reason": "No models found. Add a model with 'aurora model add NAME'.",
-        }
-        if args.format == "json":
-            print(json.dumps(report, indent=2, sort_keys=True))
-        else:
-            print(f"Database: {args.database} — BLOCKED: {report['reason']}")
+        return _print_readiness(
+            args, "BLOCKED", "No models found. Add a model with 'aurora model add NAME'."
+        )
 
-        return 3
-
-    from .cli_init import _dialect_for_init_scheme
+    from .cli_init import (
+        _dialect_for_init_scheme,
+        _integrated_sessions_selected,
+        _mysql_read_only_preflight,
+        _postgres_read_only_preflight,
+        _preflight,
+        _sqlite_init_path,
+        _validate_initial_models,
+        is_missing_database,
+        is_verified_missing_postgres,
+    )
+    from .schema import model_validation_reason
 
     parsed = urlsplit(url)
     dialect = _dialect_for_init_scheme(parsed.scheme)
 
-    # Fresh initialization can resolve extended FKs from this selected model set.
-    from .schema import validate_init_models
-
     try:
-        validate_init_models(models, dialect=dialect, allow_extended=True)
+        models = _validate_initial_models(models, dialect)
     except ValueError as error:
-        # Only Aurora's known static validation messages are safe to surface.
-        safe_reasons = {
-            "Unknown model-qualified foreign-key target": "Foreign-key target model is not selected. Check aurora_models.json and reference=.",
-            "Foreign key references a table outside the selected model set": "Foreign-key target table is not selected. Check aurora_models.json.",
-            "Foreign-key target must be a primary or unique column": "Foreign-key target must be a primary or unique column.",
-            "Foreign-key target type mismatch": "Foreign-key column type does not match its target.",
-            "Foreign key SQL column declarations do not match": "Foreign-key SQL column declarations do not match.",
-        }
-        reason = safe_reasons.get(
-            str(error),
-            "Selected model declarations are invalid or unsupported; review model fields and references.",
-        )
-        report = {
-            "backend": "aurorasql",
-            "database_alias": args.database,
-            "status": "BLOCKED",
-            "read_only": True,
-            "reason": reason,
-        }
-        if args.format == "json":
-            print(json.dumps(report, indent=2, sort_keys=True))
-        else:
-            print(f"Database: {args.database} — BLOCKED: {reason}")
-
-        return 3
-
-    if parsed.scheme in ("sqlite", "sqlite+pysqlite"):
-        # Match initialization's filesystem preflight before resolving paths.
-        # In particular, do not follow a symlink or promise initialization in
-        # a nonexistent directory.
-        name = unquote(parsed.path)
-        name = name[2:] if name.startswith("///") else name[1:]
-        candidate = Path(name).expanduser()
-
-        if not candidate.is_absolute():
-            candidate = base_dir / candidate
-
-        filesystem_problem = (
-            "SQLite database path is a symlink"
-            if candidate.is_symlink()
-            else "SQLite database path is not an ordinary file"
-            if candidate.exists() and not candidate.is_file()
-            else "SQLite database directory does not exist"
-            if not candidate.exists() and not candidate.parent.is_dir()
-            else None
+        reason = model_validation_reason(error)
+        if str(error) == "Model table name is reserved for migration history":
+            reason = str(error)
+        return _print_readiness(
+            args,
+            "BLOCKED",
+            reason or "Selected model declarations are invalid or unsupported; review model fields and references.",
         )
 
-        if filesystem_problem is not None:
-            report = {
-                "backend": "aurorasql",
-                "database_alias": args.database,
-                "status": "BLOCKED",
-                "read_only": True,
-                "reason": filesystem_problem,
-            }
-            if args.format == "json":
-                print(json.dumps(report, indent=2, sort_keys=True))
-            else:
-                print(f"Database: {args.database} — BLOCKED: {filesystem_problem}")
+    integrated = _integrated_sessions_selected(base_dir, args.database, config)
 
-            return 3
-
+    if dialect == "sqlite":
         try:
-            db_file = _existing_sqlite_path(url, base_dir)
+            db_file = _sqlite_init_path(parsed, base_dir)
         except ValueError as error:
-            if str(error) != "SQLite database does not exist":
-                raise
+            return _print_readiness(args, "BLOCKED", str(error))
 
-            db_file = None
+        if not db_file.exists():
+            return _print_readiness(
+                args, "READY", "Database is empty or missing; initialization can be reviewed.",
+                init_command=init_command,
+            )
 
-        empty = db_file is None
+        raw = sqlite3.connect(db_file.resolve().as_uri() + "?mode=ro", uri=True, isolation_level=None)
+        with Connection(raw, "sqlite") as connection:
+            report = _preflight(connection, models, args.database, project_root=base_dir)
+            if report["status"] == "EMPTY":
+                return _print_readiness(
+                    args, "READY", "Database is empty or missing; initialization can be reviewed.",
+                    init_command=init_command,
+                )
+            if integrated and report["status"] == "ALREADY_INITIALIZED":
+                from .schema_inspection import _sqlite_session_table
 
-        if db_file is not None:
-            with closing(sqlite3.connect(db_file.as_uri() + "?mode=ro", uri=True)) as raw:
-                count = raw.execute(
-                    "SELECT count(*) FROM sqlite_master WHERE type='table' "
-                    "AND name NOT LIKE 'sqlite_%'"
-                ).fetchone()[0]
-                empty = count == 0
-
-        if empty:
-            # READY must mean the same model set can pass init validation.
-            # Schema SQL generation alone does not validate cross-model FKs.
-            from .schema import validate_init_models
-
-            try:
-                validate_init_models(models, dialect=dialect, allow_extended=True)
-                if dialect == "sqlite":
-                    from .migration_history import _SQLITE_OLD as _OLD
-                    from .migration_history import SQLITE_LEGACY_TABLE as LEGACY_TABLE
-                    from .migration_history import SQLITE_TABLE as TABLE
-
-                    reserved = _OLD | {TABLE, LEGACY_TABLE}
-                else:
-                    from .migration_history import LEGACY_TABLE, TABLE
-
-                    reserved = {TABLE, LEGACY_TABLE}
-                if any(
-                    m.__table_name__ in reserved
-                    or (dialect != "sqlite" and m.__table_name__.startswith("aurorasql_"))
-                    for m in models
-                ):
-                    raise ValueError("Model table name is reserved for migration history")
-            except (TypeError, ValueError) as error:
-                report = {
-                    "backend": "aurorasql",
-                    "database_alias": args.database,
-                    "status": "BLOCKED",
-                    "read_only": True,
-                    "reason": str(error),
-                }
-                if args.format == "json":
-                    print(json.dumps(report, indent=2, sort_keys=True))
-                else:
-                    print(f"Database: {args.database} — BLOCKED: {report['reason']}")
-
-                return 3
-
-            report = {
-                "backend": "aurorasql",
-                "database_alias": args.database,
-                "status": "READY",
-                "read_only": True,
-                "reason": "Database is empty or missing; initialization can be reviewed.",
-                "model_tables": sorted(model.__table_name__ for model in models),
-            }
-            if args.format == "json":
-                print(json.dumps(report, indent=2, sort_keys=True))
-            else:
-                print(f"Database: {args.database} — READY for initialization review")
-                print(f"Next: {init_command} (requires review and confirmation).")
-                print("No database or schema changes were made.")
-
-            return 0
+                if not _sqlite_session_table(raw):
+                    return _print_readiness(
+                        args, "UP_TO_DATE", "Model schema is current; integrated sessions are pending.",
+                        init_command=init_command, sessions="PENDING",
+                    )
 
     if dialect in ("mysql", "postgresql"):
-        from .cli_init import _mysql_read_only_preflight, _postgres_read_only_preflight
+        try:
+            connection = config.connect(args.database)
+        except Exception as error:
+            if is_missing_database(error, parsed.scheme) or (
+                dialect == "postgresql" and is_verified_missing_postgres(error, url)
+            ):
+                return _print_readiness(
+                    args, "READY",
+                    "Selected database is missing; creation requires appropriate privileges and confirmation.",
+                    init_command=init_command,
+                )
+            from aurora.cli import _database_failure
+
+            return _print_readiness(
+                args, "BLOCKED", _database_failure(error, args, "check").removeprefix("aurora: ").strip()
+            )
+
+        with connection:
+            preflight = (
+                _postgres_read_only_preflight if dialect == "postgresql" else _mysql_read_only_preflight
+            )
+            report = preflight(connection, models, args.database, project_root=base_dir)
+            sessions = None
+            if integrated and report["status"] == "ALREADY_INITIALIZED":
+                from .schema_inspection import _server_session_table
+
+                sessions = "VERIFIED" if _server_session_table(connection) else "PENDING"
+
+        if report["status"] == "EMPTY":
+            return _print_readiness(
+                args, "READY", "Database is empty; initialization can be reviewed.",
+                init_command=init_command,
+            )
+        if report["status"] == "ALREADY_INITIALIZED":
+            pending = sessions == "PENDING"
+            return _print_readiness(
+                args, "UP_TO_DATE",
+                "Model schema is current; integrated sessions are pending." if pending else None,
+                init_command=init_command if pending else None, sessions=sessions,
+            )
+
+        # Initialization refusal is not automatically migration refusal.
+        from .connections import _mysql_database_identity, _postgres_database_identity
+        from .migration_history import read_history
+        from .migration_review import inspect_server_forward_change, migration_review_reason
 
         with config.connect(args.database) as connection:
-            if dialect == "postgresql":
-                report = _postgres_read_only_preflight(
-                    connection, models, args.database, project_root=base_dir
+            try:
+                _, latest = read_history(connection, base_dir, args.database)
+                identity_fn = (
+                    _mysql_database_identity if dialect == "mysql" else _postgres_database_identity
                 )
-            else:
-                report = _mysql_read_only_preflight(
-                    connection, models, args.database, project_root=base_dir
+                identity = identity_fn(connection, parsed)
+                kind, operations = inspect_server_forward_change(
+                    connection, models, base_dir, args.database, identity, latest["models"]
                 )
+                if kind == "unchanged":
+                    raise RuntimeError("Current declarations could not be independently verified")
+                status = "CHANGES"
+                reason = "Verified server migration candidate; confirmation required."
+            except (ValueError, RuntimeError) as error:
+                status = "BLOCKED"
+                reason = migration_review_reason(error)
+                operations = ()
 
-        if report["status"] in ("EMPTY", "ALREADY_INITIALIZED"):
-            status = "READY" if report["status"] == "EMPTY" else "UP_TO_DATE"
-            if args.format == "json":
-                print(
-                    json.dumps(
-                        {"database_alias": args.database, "status": status, "read_only": True},
-                        indent=2,
-                        sort_keys=True,
-                    )
-                )
-            else:
-                print(f"Database: {args.database} (AuroraSQL; advisory only)")
-                print(f"Schema status: {status}")
-                if status == "READY":
-                    print(f"Next: {init_command} (requires review and confirmation).")
-                print("No migration has been approved or executed.")
-            return 0
-
-        # Preserve existing drift reporting and refusal for unverified histories.
-        if report["status"] == "REFUSED":
-            reason = report.get("reason", "Server schema requires manual review")
-            if args.format == "json":
-                print(
-                    json.dumps(
-                        {
-                            "database_alias": args.database,
-                            "status": "BLOCKED",
-                            "read_only": True,
-                            "reason": reason,
-                        },
-                        indent=2,
-                        sort_keys=True,
-                    )
-                )
-            else:
-                print(f"Database: {args.database} — BLOCKED: {reason}")
-            return 3
+        result = {
+            "database_alias": args.database,
+            "status": status,
+            "read_only": True,
+            "reason": reason,
+            "operations": operations,
+        }
+        if args.format == "json":
+            print(json.dumps(result, indent=2, sort_keys=True))
+        else:
+            print(f"Database: {args.database} — {status}: {reason}")
+            for operation in operations:
+                print(f"  {operation['kind']}: {operation['table']}")
+            print("No migration has been approved or executed.")
+        return 2 if status == "CHANGES" else 3
 
     return run_plan(args, public_check=True)

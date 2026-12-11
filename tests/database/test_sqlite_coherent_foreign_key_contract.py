@@ -59,6 +59,7 @@ def test_fk_addition_refuses_orphan_without_writes(tmp_path, monkeypatch, capsys
     assert main(["db", "init", "--confirm", "yes"]) == 0
     seed(tmp_path, user_id=999)
     replace(model, "user_id = column(int)", "user_id = column(int, reference='Users.id')")
+    assert main(["db", "check"]) == 3
     with pytest.raises(SystemExit) as refusal:
         main(["db", "migrate", "--confirm", "yes"])
     assert refusal.value.code == 1
@@ -117,6 +118,7 @@ def test_redirect_fk_checks_new_target_data_before_writes(tmp_path, monkeypatch,
     assert main(["db", "init", "--confirm", "yes"]) == 0
     seed(tmp_path)
     replace(model, "reference='Users.id'", "reference='Accounts.id'")
+    assert main(["db", "check"]) == 3
     with pytest.raises(SystemExit) as refusal:
         main(["db", "migrate", "--confirm", "yes"])
     assert refusal.value.code == 1

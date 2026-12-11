@@ -14,7 +14,7 @@ from aurora.database.schema_planning import SchemaChange, SchemaPlan
 def decimal_catalog(monkeypatch):
     state = {"type": "DECIMAL(12,4)", "unsafe": False, "sql": []}
 
-    def plan(connection, model):
+    def plan(connection, model, **kwargs):
         return SchemaPlan(
             model.__table_name__, True, (SchemaChange("type_mismatch", "amount", ""),), ()
         )

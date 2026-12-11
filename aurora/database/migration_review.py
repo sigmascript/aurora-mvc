@@ -1307,11 +1307,11 @@ def review_server_model_changes(connection, models, alias, database_identity):
     ):
         raise ValueError("Selected database identity and alias are required")
 
-    ordered = validate_init_models(models, dialect=dialect)
+    ordered = validate_init_models(models, dialect=dialect, allow_extended=True)
     proposals = []
 
     for model in ordered:
-        plan = plan_schema(connection, model)
+        plan = plan_schema(connection, model, models=ordered)
         changes = plan.changes
 
         if not changes:
@@ -1321,7 +1321,9 @@ def review_server_model_changes(connection, models, alias, database_identity):
             if len(changes) != 1 or changes[0].kind != "create_table":
                 raise ValueError("Unsupported missing-table schema change")
 
-            statement = create_table_sql(model, dialect)
+            if any(field.model_reference or field.on_update != "NO ACTION" or field.on_delete != "NO ACTION" for field in model.__columns__.values()):
+                raise ValueError("New extended foreign keys require separate server migration review")
+            statement = create_table_sql(model, dialect, models=ordered)
             proposals.append(({"kind": "create_table", "table": model.__table_name__}, statement))
             continue
 
@@ -2092,7 +2094,13 @@ def _review_ordinary_rebuild(raw, root, db_file, models, kind):
                     "before NOT NULL can be applied"
                 )
 
-            _sqlite_additive_column_sql(model, name, allow_empty_required=required_without_default)
+            if field.references is not None:
+                if field.primary_key or field.unique or field.server_default is not None or field.default is not None:
+                    raise UnsafeTableTransition(
+                        f"Cannot add {table}.{name}: referenced additions with keys or defaults need separate review"
+                    )
+            else:
+                _sqlite_additive_column_sql(model, name, allow_empty_required=required_without_default)
             continue
         if (
             field.primary_key
@@ -2277,3 +2285,324 @@ def sqlite_matches_models(raw, models):
                     observed.execute(item["sql"])
             _verify_result_catalog(observed, expected, {model.__table_name__ for model in models})
     return True
+
+
+def review_sqlite_forward_change(root, db_file, models, alias):
+    """Review the same forward SQLite candidate for check and migration."""
+    import sqlite3
+    from contextlib import closing
+
+    from .connections import Connection
+    from .migration_execution import sqlite_column_edit_proposal
+    from .migration_history import sqlite_read_history as read_history
+
+    # Inspection and approval precede every schema-writing connection.
+    from .schema_planning import plan_schema
+
+    with Connection(
+        sqlite3.connect(db_file.as_uri() + "?mode=ro", uri=True), "sqlite"
+    ) as checked:
+        _, prior = read_history(checked._raw, root, db_file)
+        prior_tables = {entry["name"] for entry in prior["models"]}
+        removed_tables = prior_tables - {model.__table_name__ for model in models}
+        removal = None
+        if removed_tables:
+            added_tables = {model.__table_name__ for model in models} - prior_tables
+            removal = review_table_removal(
+                checked._raw,
+                root,
+                db_file,
+                models,
+                allow_new_tables=bool(added_tables),
+            )
+        trusted_indexes = {
+            item["name"]
+            for item in prior["physical_schema"]
+            if item["type"] == "index" and item["sql"] is not None
+        }
+        plans = [
+            plan_schema(checked, model, models=models, trusted_indexes=trusted_indexes)
+            for model in models
+        ]
+        changes = [change for plan in plans for change in plan.changes]
+        if any(
+            field.model_reference
+            or field.on_update != "NO ACTION"
+            or field.on_delete != "NO ACTION"
+            for model in models
+            for field in model.__columns__.values()
+        ):
+            if not changes and not removed_tables and not any(plan.warnings for plan in plans):
+                from .constraints import matches_models_with_indexes
+
+                matches_models_with_indexes(checked._raw, models)
+                return plans, changes, removal, None, None, None, None, None
+            # Existing relationships may remain untouched during an
+            # ordinary column addition or a separately verified default edit.
+            if any(plan.warnings for plan in plans if plan.exists) or any(
+                change.kind
+                not in (
+                    "missing_column",
+                    "default_mismatch",
+                    "type_mismatch",
+                    "nullability_mismatch",
+                    "unique_mismatch",
+                    "foreign_key_mismatch",
+                    "foreign_key_action_mismatch",
+                    "create_table",
+                    "extra_column",
+                )
+                for change in changes
+            ):
+                raise ValueError(
+                    "Schema transition with foreign keys includes unsupported changes; no database changes made"
+                )
+        if any(plan.warnings and plan.exists for plan in plans):
+            raise ValueError("Unsupported schema drift; migration refused")
+        # Reject unsafe additions during read-only preflight, before the
+        # confirmation prompt. Apply this consistently to FK and plain tables.
+        from .migration_execution import _sqlite_additive_column_sql
+
+        required_empty_addition = False
+        referenced_addition = False
+
+        for plan in plans:
+            model = next(model for model in models if model.__table_name__ == plan.table)
+
+            for change in plan.changes:
+                if change.kind != "missing_column":
+                    continue
+
+                field = model.__columns__[change.column]
+                requires_empty_table = not field.nullable and field.default is None
+                if requires_empty_table:
+                    table_name = '"' + plan.table.replace('"', '""') + '"'
+                    if checked._raw.execute(f"SELECT 1 FROM {table_name} LIMIT 1").fetchone():
+                        raise ValueError(
+                            f"Cannot add {plan.table}.{change.column}: "
+                            "the column must be nullable or have a database default, "
+                            "and cannot introduce a new constraint"
+                        )
+
+                if field.references is not None:
+                    if (
+                        field.primary_key
+                        or field.unique
+                        or field.server_default is not None
+                        or field.default is not None
+                    ):
+                        raise ValueError(
+                            f"Cannot add {plan.table}.{change.column}: "
+                            "referenced additions with keys or defaults need separate review"
+                        )
+                    referenced_addition = True
+                    continue
+
+                try:
+                    _sqlite_additive_column_sql(
+                        model,
+                        change.column,
+                        allow_empty_required=requires_empty_table,
+                    )
+                except ValueError as exc:
+                    raise ValueError(
+                        f"Cannot add {plan.table}.{change.column}: "
+                        "a new key or unsupported constraint needs separate review"
+                    ) from exc
+
+                required_empty_addition |= requires_empty_table
+    # A removal or table rebuild needs its own physical-data review;
+    # the additive planner alone does not authorize either operation.
+    column_removal = None
+    mixed_removal = bool(
+        changes
+        and any(change.kind == "extra_column" for change in changes)
+        and any(change.kind != "extra_column" for change in changes)
+    )
+    if changes and any(change.kind == "extra_column" for change in changes) and removal is None:
+        with closing(sqlite3.connect(db_file.as_uri() + "?mode=ro", uri=True)) as checked:
+            column_removal = review_column_removal(
+                checked, root, db_file, models, allow_mixed=mixed_removal
+            )
+    edit = None
+    ordinary_edit = None
+    length_edit = None
+    table_transition = None
+    if (
+        changes
+        and (
+            len(changes) > 1
+            or required_empty_addition
+            or referenced_addition
+            or changes[0].kind in ("foreign_key_mismatch", "foreign_key_action_mismatch")
+        )
+        and all(
+            change.kind
+            in (
+                "type_mismatch",
+                "default_mismatch",
+                "nullability_mismatch",
+                "unique_mismatch",
+                "foreign_key_mismatch",
+                "foreign_key_action_mismatch",
+                "missing_column",
+                "extra_column",
+            )
+            for change in changes
+        )
+    ):
+        with closing(sqlite3.connect(db_file.as_uri() + "?mode=ro", uri=True)) as checked:
+            table_transition = review_table_transition(checked, root, db_file, models)
+    if (referenced_addition or required_empty_addition) and table_transition is None:
+        raise ValueError("New constrained or required column needs one verified table transition")
+    if len(changes) == 1 and changes[0].kind == "unique_mismatch":
+        with closing(sqlite3.connect(db_file.as_uri() + "?mode=ro", uri=True)) as checked:
+            ordinary_edit = review_unique_change(checked, root, db_file, models)
+    if len(changes) == 1 and changes[0].kind == "type_mismatch":
+        with closing(sqlite3.connect(db_file.as_uri() + "?mode=ro", uri=True)) as checked:
+            length_edit = review_length_change(checked, root, db_file, models)
+    if len(changes) == 1 and changes[0].kind == "nullability_mismatch":
+        with closing(sqlite3.connect(db_file.as_uri() + "?mode=ro", uri=True)) as checked:
+            ordinary_edit = review_nullability_change(checked, root, db_file, models)
+    if len(changes) == 1 and changes[0].kind == "default_mismatch":
+        with closing(sqlite3.connect(db_file.as_uri() + "?mode=ro", uri=True)) as checked:
+            ordinary_edit = review_default_change(checked, root, db_file, models)
+    supported_edits = {
+        "type_mismatch",
+        "nullability_mismatch",
+        "default_mismatch",
+        "unique_mismatch",
+        "foreign_key_mismatch",
+        "foreign_key_action_mismatch",
+    }
+    if (
+        ordinary_edit is None
+        and length_edit is None
+        and table_transition is None
+        and changes
+        and all(change.kind in supported_edits for change in changes)
+    ):
+        with Connection(
+            sqlite3.connect(db_file.as_uri() + "?mode=ro", uri=True), "sqlite"
+        ) as checked:
+            edit = sqlite_column_edit_proposal(
+                checked,
+                models,
+                alias,
+                db_file,
+                forward=True,
+            )
+    if (
+        changes
+        and edit is None
+        and ordinary_edit is None
+        and length_edit is None
+        and table_transition is None
+        and column_removal is None
+        and any(change.kind not in ("missing_column", "create_table") for change in changes)
+    ):
+        raise ValueError("Unsupported model change; database unchanged")
+    if removal is not None and any(change.kind != "create_table" for change in changes):
+        raise ValueError("Table removal can only be combined with new tables")
+    return plans, changes, removal, column_removal, edit, ordinary_edit, length_edit, table_transition
+
+
+def server_forward_change_kind(previous, desired):
+    """Select the bounded forward reviewer from the recorded model delta."""
+    from .column_operations import single_column_removal, single_mixed_column_delta
+    from .constraints import is_single_unique_model_delta
+    from .foreign_keys import single_fk_delta
+    from .table_operations import mixed_table_transition, single_table_removal
+
+    if previous == desired:
+        return "unchanged"
+    if is_single_unique_model_delta(previous, desired):
+        return "unique"
+    if single_table_removal(previous, desired):
+        return "table_removal"
+    if mixed_table_transition(previous, desired):
+        return "mixed_tables"
+    if single_mixed_column_delta(previous, desired):
+        return "mixed_columns"
+    if single_column_removal(previous, desired):
+        return "column_removal"
+    if single_fk_delta(previous, desired):
+        return "foreign_key"
+    return "ordinary"
+
+
+def inspect_server_forward_change(connection, models, root, alias, identity, previous):
+    """Review the same forward operation selected by migration dispatch."""
+    from .column_operations import (
+        review_mixed_columns,
+        review_mysql_column_removal,
+        review_pg_column_removal,
+    )
+    from .constraints import review_unique_change
+    from .foreign_keys import review_fk
+    from .migration_history import LEGACY_TABLE, history_table
+    from .snapshots import schema_snapshot
+    from .table_operations import review_table_removal
+
+    desired = schema_snapshot(*models, dialect=connection.dialect, allow_v2=True)["tables"]
+    kind = server_forward_change_kind(previous, desired)
+    if kind == "unchanged":
+        return kind, ()
+    if history_table(connection) == LEGACY_TABLE:
+        raise RuntimeError("Adopt verified legacy history before reviewing new schema changes")
+    if kind in ("table_removal", "mixed_tables"):
+        review_table_removal(
+            connection, models, root, alias, identity, allow_new_tables=kind == "mixed_tables"
+        )
+    elif kind == "unique":
+        review_unique_change(connection, models, root, alias, identity)
+    elif kind == "mixed_columns":
+        review_mixed_columns(connection, models, root, alias, identity)
+    elif kind == "column_removal":
+        reviewer = (
+            review_mysql_column_removal
+            if connection.dialect == "mysql"
+            else review_pg_column_removal
+        )
+        reviewer(connection, models, root, alias, identity)
+    elif kind == "foreign_key":
+        review_fk(connection, models, root, alias, identity)
+    else:
+        proposal = review_forward_server_change(
+            connection,
+            models,
+            alias,
+            identity,
+            reviewer=review_server_model_changes,
+            widening_reviewer=review_server_column_widening,
+        )
+        return kind, proposal.operations
+    return kind, ()
+
+
+def migration_review_reason(error):
+    """Expose only bounded review diagnostics, never arbitrary driver text."""
+    if isinstance(error, (UnsafeTableTransition, UnsupportedServerChange)):
+        return str(error)
+    reason = str(error)
+    if re.fullmatch(
+        r"Cannot add [a-z][a-z0-9_]*\.[a-z][a-z0-9_]*: "
+        r"(?:the column must be nullable or have a database default, and cannot introduce a new constraint|"
+        r"a new key or unsupported constraint needs separate review|"
+        r"referenced additions with keys or defaults need separate review)",
+        reason,
+    ):
+        return reason
+    if reason in {
+        "Server physical schema differs from last migration snapshot; manual reconciliation required",
+        "Unrecognized or mixed server migration histories",
+        "Server history has no successful initial migration",
+        "Current declarations could not be independently verified",
+        "Adopt verified legacy history before reviewing new schema changes",
+        "Unsupported schema drift; migration refused",
+        "New constrained or required column needs one verified table transition",
+        "Table removal can only be combined with new tables",
+        "Unsupported model change; database unchanged",
+    }:
+        return reason
+    return "Migration eligibility could not be verified; inspect model changes and migration history."

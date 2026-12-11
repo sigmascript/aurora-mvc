@@ -37,7 +37,7 @@ def observed(monkeypatch):
         "index": None,
     }
 
-    def planning(connection, model):
+    def planning(connection, model, **kwargs):
         return SchemaPlan(
             model.__table_name__,
             True,
