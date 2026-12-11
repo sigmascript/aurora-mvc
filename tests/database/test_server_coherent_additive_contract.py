@@ -230,3 +230,88 @@ def test_independent_table_addition_with_unchanged_extended_fk(monkeypatch, dial
     )
     assert proposal.operations == ({"kind": "create_table", "table": "independent"},)
     assert len(proposal.statements) == 1
+
+
+@pytest.mark.parametrize(
+    "change, accepted",
+    [
+        ("canonical", True),
+        ("unrelated", False),
+        ("custom_name", False),
+        ("prefix", False),
+        ("unique", False),
+        ("descending", False),
+        ("composite", False),
+        ("missing_fk", False),
+        ("existing_edit", False),
+    ],
+)
+def test_mysql_plain_addition_preserves_only_verified_fk_index(monkeypatch, change, accepted):
+    from aurora.database import schema_planning
+    from aurora.database.schema_inspection import ColumnInfo, TableInfo
+
+    class Member(Model):
+        __table__ = "br05_member"
+        id = column(int, primary_key=True)
+
+    class Note(Model):
+        __table__ = "br05_note"
+        id = column(int, primary_key=True)
+        owner_id = column(int, reference="br05_member.id")
+        title = column(str, length=100)
+        priority = column(int, nullable=True)
+
+    row = {
+        "name": "owner_id", "col": "owner_id", "non_unique": 1,
+        "position": 1, "method": "BTREE", "prefix_length": None, "direction": "A",
+    }
+    rows = [row]
+    if change == "unrelated":
+        row.update(name="title", col="title")
+    elif change == "custom_name":
+        row["name"] = "custom_owner"
+    elif change == "prefix":
+        row["prefix_length"] = 4
+    elif change == "unique":
+        row["non_unique"] = 0
+    elif change == "descending":
+        row["direction"] = "D"
+    elif change == "composite":
+        rows.append(dict(row, col="title", position=2))
+
+    parent = TableInfo(
+        "br05_member", True, (ColumnInfo("id", "bigint", False, True),),
+        indexes=("PRIMARY",), constraints_verified=True, uniqueness_verified=True,
+        foreign_key_actions=(),
+    )
+    child = TableInfo(
+        "br05_note", True,
+        (
+            ColumnInfo("id", "bigint", False, True),
+            ColumnInfo("owner_id", "bigint", False, False),
+            ColumnInfo("title", "varchar(80)" if change == "existing_edit" else "varchar(100)", False, False),
+        ),
+        indexes=("PRIMARY", row["name"]),
+        constraints_verified=True, uniqueness_verified=True,
+        foreign_keys=() if change == "missing_fk" else (("owner_id", "br05_member", "id"),),
+        foreign_key_actions=() if change == "missing_fk" else (("owner_id", "RESTRICT", "RESTRICT"),),
+    )
+
+    def inspect(connection, name):
+        return parent if name == "br05_member" else child
+
+    def fetch_all(sql, params):
+        assert "information_schema.STATISTICS" in sql
+        assert params == {"table": "br05_note"}
+        return rows
+
+    monkeypatch.setattr(reviewer, "inspect_table", inspect)
+    monkeypatch.setattr(schema_planning, "inspect_table", inspect)
+    connection = SimpleNamespace(dialect="mysql", fetch_all=fetch_all)
+    if accepted:
+        proposal = reviewer.review_server_model_changes(connection, (Member, Note), "default", "verified")
+        assert proposal.operations == ({"kind": "add_column", "table": "br05_note", "column": "priority"},)
+        assert proposal.statements == ("ALTER TABLE `br05_note` ADD COLUMN `priority` BIGINT",)
+    else:
+        with pytest.raises(ValueError, match="verified physical schema metadata"):
+            reviewer.review_server_model_changes(connection, (Member, Note), "default", "verified")

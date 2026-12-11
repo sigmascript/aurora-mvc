@@ -1266,6 +1266,46 @@ def _review_coherent_columns(connection, model, changes, table):
     return operation, statement
 
 
+def _mysql_addition_indexes(connection, model, table):
+    """Recognize only full, ordinary indexes supporting existing declared FKs."""
+    if not table.constraints_verified or table.unique_columns or "PRIMARY" not in table.indexes:
+        return ()
+    sources = {
+        source for source, _, _ in table.foreign_keys
+        if source in model.__columns__ and model.__columns__[source].references is not None
+    }
+    if not sources:
+        return ()
+
+    rows = connection.fetch_all(
+        "SELECT INDEX_NAME AS name, COLUMN_NAME AS col, NON_UNIQUE AS non_unique, "
+        "SEQ_IN_INDEX AS position, INDEX_TYPE AS method, SUB_PART AS prefix_length, "
+        "COLLATION AS direction FROM information_schema.STATISTICS "
+        "WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=:table "
+        "AND INDEX_NAME <> 'PRIMARY' ORDER BY INDEX_NAME, SEQ_IN_INDEX",
+        {"table": model.__table_name__},
+    )
+    names = {row["name"] for row in rows}
+    columns = {row["col"] for row in rows}
+    if (
+        names != set(table.indexes) - {"PRIMARY"}
+        or len(rows) != len(names)
+        or len(rows) != len(columns)
+        or not columns <= sources
+        or any(
+            row["name"] != row["col"]
+            or row["position"] != 1
+            or row["non_unique"] != 1
+            or row["method"] != "BTREE"
+            or row["prefix_length"] is not None
+            or row["direction"] != "A"
+            for row in rows
+        )
+    ):
+        return ()
+    return tuple(sorted(names))
+
+
 def review_server_model_changes(connection, models, alias, database_identity):
     """Review one table's verified coherent ordinary transition as one DDL.
 
@@ -1306,20 +1346,31 @@ def review_server_model_changes(connection, models, alias, database_identity):
             proposals.append(({"kind": "create_table", "table": model.__table_name__}, statement))
             continue
 
+        # Only pure additions may retain verified MySQL FK supporting indexes.
+        # Existing-column edits and unrelated indexes still need separate review.
+        mysql_fk_addition = (
+            dialect == "mysql"
+            and all(change.kind == "missing_column" for change in changes)
+            and any(field.references is not None for field in model.__columns__.values())
+        )
+        if plan.warnings and not mysql_fk_addition:
+            raise ValueError("Server transition requires verified physical schema metadata")
+
+        table = inspect_table(connection, model.__table_name__)
+        expected_primary = "PRIMARY" if dialect == "mysql" else f"{model.__table_name__}_pkey"
+        extra_indexes = set(table.indexes) - {expected_primary}
+        trusted = ()
+        if mysql_fk_addition and extra_indexes:
+            trusted = _mysql_addition_indexes(connection, model, table)
+            if trusted:
+                plan = plan_schema(connection, model, models=ordered, trusted_indexes=trusted)
+                if plan.changes != changes:
+                    raise ValueError("Server schema changed during review")
+
         if plan.warnings:
             raise ValueError("Server transition requires verified physical schema metadata")
 
-        # Index and constraint reflection is not complete enough to prove a
-        # complex ALTER safe. Keep this narrow path for plain source tables.
-        table = inspect_table(connection, model.__table_name__)
-
-        expected_primary = "PRIMARY" if dialect == "mysql" else f"{model.__table_name__}_pkey"
-
-        if (
-            not table.uniqueness_verified
-            or table.indexes
-            and any(index != expected_primary for index in table.indexes)
-        ):
+        if not table.uniqueness_verified or extra_indexes - set(trusted):
             raise ValueError("Indexed source table needs dedicated migration review")
 
         if all(change.kind == "missing_column" for change in changes):
