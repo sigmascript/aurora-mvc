@@ -30,7 +30,10 @@ def test_release_version_notice_matches_metadata():
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
     pypi_readme = (ROOT / "README.pypi.md").read_text(encoding="utf-8")
     for content in (readme, pypi_readme):
-        assert f"**Latest alpha:** [`{version}`]" in content
+        assert (
+            f"**Latest alpha:** [`{version}`]" in content
+            or f"**Release version:** `{version}`" in content
+        )
         assert f'python -m pip install "aurora-mvc=={version}"' in content
         assert "Release candidate in preparation:" not in content
         assert "Latest published alpha:" not in content

@@ -1,0 +1,154 @@
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Exact prepared version
+        required: true
+        type: string
+      commit:
+        description: Full accepted main commit SHA
+        required: true
+        type: string
+      previous_version:
+        description: Previously published version for upgrade acceptance
+        required: true
+        type: string
+      publish:
+        description: Publish only after joint authorization (otherwise rehearsal)
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: aurora-release
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    env:
+      VERSION: ${{ inputs.version }}
+      COMMIT: ${{ inputs.commit }}
+      GH_TOKEN: ${{ github.token }}
+      PREVIOUS_VERSION: ${{ inputs.previous_version }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Verify exact commit and green CI
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/main
+          test "$COMMIT" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$COMMIT"
+          test "$(git rev-parse origin/main)" = "$COMMIT"
+          python -c 'import os,re,tomllib; v=os.environ["VERSION"]; assert re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:[ab][0-9]+|rc[0-9]+)?",v); assert tomllib.load(open("pyproject.toml","rb"))["project"]["version"]==v'
+          python -c 'import os,re; v=os.environ["PREVIOUS_VERSION"]; assert re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:[ab][0-9]+|rc[0-9]+)?",v); assert f"after `{v}`" in open("changelog/UNRELEASED.md").read()'
+          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$COMMIT&event=push" --jq '.workflow_runs | map(select(.conclusion=="success")) | .[0].id')
+          test -n "$run"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" --jq 'if (.jobs|length)==7 and all(.jobs[]; .conclusion=="success") then true else false end' | grep -Fx true
+      - name: Build and verify distributions
+        run: |
+          set -euo pipefail
+          python -m pip install build twine
+          python scripts/prepare_pypi_readme.py --check
+          python -m build --outdir dist
+          python -m twine check --strict dist/*
+          python scripts/verify_release.py "$VERSION" dist > SHA256.json
+          for artifact in dist/*; do
+            python -m venv /tmp/release-smoke
+            /tmp/release-smoke/bin/python -m pip install "$artifact"
+            /tmp/release-smoke/bin/python -m pip check
+            (cd /tmp; /tmp/release-smoke/bin/python -c "import aurora; assert aurora.__version__ == '$VERSION'")
+            /tmp/release-smoke/bin/aurora --version
+            rm -rf /tmp/release-smoke
+          done
+      - name: Verify upgrade from previous published release
+        run: |
+          set -euo pipefail
+          python -m venv /tmp/upgrade-smoke
+          /tmp/upgrade-smoke/bin/python -m pip install "aurora-mvc==$PREVIOUS_VERSION"
+          (cd /tmp; /tmp/upgrade-smoke/bin/aurora new release_upgrade --mvc)
+          /tmp/upgrade-smoke/bin/python -m pip install --upgrade dist/*.whl
+          /tmp/upgrade-smoke/bin/python -m pip check
+          (cd /tmp/release_upgrade; /tmp/upgrade-smoke/bin/python -c "import app,aurora; assert aurora.__version__ == '$VERSION'; assert callable(app.app)")
+      - uses: actions/upload-artifact@v4
+        with:
+          name: verified-distributions
+          path: |
+            dist/*
+            SHA256.json
+          if-no-files-found: error
+
+  publish:
+    if: inputs.publish == true
+    needs: verify
+    runs-on: ubuntu-24.04
+    environment: pypi
+    permissions:
+      contents: write
+      id-token: write
+    env:
+      VERSION: ${{ inputs.version }}
+      COMMIT: ${{ inputs.commit }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: verified-distributions
+      - name: Refuse existing publication or changed commit
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/main
+          test "$GITHUB_SHA" = "$COMMIT"
+          test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$COMMIT"
+          test -z "$(git ls-remote origin "refs/tags/v$VERSION")"
+          code=$(curl -sS -o /dev/null -w '%{http_code}' "https://pypi.org/pypi/aurora-mvc/$VERSION/json")
+          test "$code" = 404
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --paginate --jq ".[] | select(.tag_name==\"v$VERSION\") | .id")" = ""
+          python scripts/verify_release.py "$VERSION" dist > actual.json
+          cmp SHA256.json actual.json
+          notes=(changelog/"$VERSION"-*.md)
+          test "${#notes[@]}" = 1
+          test -f "${notes[0]}"
+      - name: Publish to PyPI
+        uses: pypa/gh-action-pypi-publish@release/v1
+      - name: Verify public PyPI files
+        run: python scripts/verify_release.py "$VERSION" dist --public
+      - name: Create immutable tag and GitHub release
+        run: |
+          set -euo pipefail
+          git config user.name "Aurora release"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git tag -a "v$VERSION" "$COMMIT" -m "Aurora MVC $VERSION"
+          git push origin "refs/tags/v$VERSION"
+          flags=()
+          [[ "$VERSION" =~ (a|b|rc)[0-9]+$ ]] && flags+=(--prerelease)
+          gh release create "v$VERSION" dist/* --verify-tag --title "Aurora MVC $VERSION" --notes-file changelog/"$VERSION"-*.md "${flags[@]}"
+          mkdir downloaded
+          gh release download "v$VERSION" --dir downloaded
+          python scripts/verify_release.py "$VERSION" downloaded > github.json
+          cmp SHA256.json github.json
+      - name: Verify published installation
+        run: |
+          set -euo pipefail
+          python -m venv /tmp/published
+          /tmp/published/bin/python -m pip install "aurora-mvc==$VERSION"
+          /tmp/published/bin/python -m pip check
+          (cd /tmp; /tmp/published/bin/python -c "import aurora; assert aurora.__version__ == '$VERSION'")
+          /tmp/published/bin/aurora --version

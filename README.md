@@ -2,14 +2,14 @@
 
 Aurora MVC is a lightweight Python web framework built around ASGI, routing, controllers, and straightforward project layouts. Its built-in AuroraSQL layer supports SQLite, MySQL, and PostgreSQL with explicitly reviewed schema changes.
 
-**Latest alpha:** [`1.0.0a9`](https://pypi.org/project/aurora-mvc/1.0.0a9/) · [GitHub release](https://github.com/sigmascript/aurora-mvc/releases/tag/v1.0.0a9).
+**Release version:** `1.0.0b1` — [PyPI](https://pypi.org/project/aurora-mvc/1.0.0b1/) · [GitHub release](https://github.com/sigmascript/aurora-mvc/releases/tag/v1.0.0b1).
 
 ## Get started
 
-Python 3.10 or newer is required. Install Alpha 9:
+Python 3.10 or newer is required. Install this version after publication:
 
 ```bash
-python -m pip install "aurora-mvc==1.0.0a9"
+python -m pip install "aurora-mvc==1.0.0b1"
 ```
 
 Or work on the current development checkout:
@@ -65,6 +65,6 @@ provisioned explicitly with `aurora db init`, not at application startup.
 
 The complete, example-rich reference belongs on [auroramvc.com](https://auroramvc.com); the repository keeps the essential guides close to the code. For work not yet published, see the [Unreleased changelog](https://github.com/sigmascript/aurora-mvc/blob/main/changelog/UNRELEASED.md). Published version notes are available through [GitHub Releases](https://github.com/sigmascript/aurora-mvc/releases).
 
-Aurora MVC is alpha software. Review its supported boundaries before production use.
+Aurora MVC is beta software. Review its supported boundaries before production use.
 
 **License:** MIT · [Repository](https://github.com/sigmascript/aurora-mvc)
