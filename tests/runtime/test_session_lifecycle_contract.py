@@ -55,8 +55,10 @@ def exchange(app, path, token):
             send,
         )
     )
-    return events[0]["status"], dict(events[0]["headers"]), b"".join(
-        event.get("body", b"") for event in events[1:]
+    return (
+        events[0]["status"],
+        dict(events[0]["headers"]),
+        b"".join(event.get("body", b"") for event in events[1:]),
     )
 
 

@@ -19,7 +19,7 @@ from uuid import uuid4
 from aurora.core.project_policy import project_is_production
 
 from .connections import Connection
-from .migration_coordination import _PG_LOCK_KEY, migration_lock
+from .migration_coordination import _PG_LOCK_KEY, migration_lock, rollback_sqlite_migration
 from .migration_history import history_table, read_history, review_history
 from .migration_journal import (
     _INTENT_TABLE,
@@ -222,7 +222,8 @@ def _verify_remote_source(connection, before, table):
             "SELECT c.relpersistence AS persistence, c.relispartition AS partitioned, "
             "c.relhassubclass AS inherited, c.relrowsecurity AS rls, "
             "(SELECT count(*) FROM pg_catalog.pg_constraint WHERE conrelid=c.oid"
-            + _POSTGRES_CONSTRAINT_INVENTORY + ") AS constraints, "
+            + _POSTGRES_CONSTRAINT_INVENTORY
+            + ") AS constraints, "
             "(SELECT count(*) FROM pg_catalog.pg_trigger t WHERE t.tgrelid=c.oid AND NOT t.tgisinternal) AS triggers, "
             "(SELECT count(*) FROM pg_catalog.pg_inherits h WHERE h.inhrelid=c.oid) AS parents "
             "FROM pg_catalog.pg_class c WHERE c.oid=to_regclass(:table) AND c.relkind='r'",
@@ -564,7 +565,9 @@ def execute_server_forward_migration(
         # reconciliation rather than suggesting a safe automatic retry.
         try:
             connection.execute_write(fresh.statements[0])
-            verify_server_declared_schema(connection, models, history_tables={history_name}, allow_extended=True)
+            verify_server_declared_schema(
+                connection, models, history_tables={history_name}, allow_extended=True
+            )
             snapshot = _write_snapshot(connection, root, alias, models, title)
             record = {
                 "id": len(rows) + 1,
@@ -1339,9 +1342,9 @@ def sqlite_apply_explicit_index(raw, root, db_file, models, title, operation):
         raw.commit()
 
     except BaseException:
-        raw.rollback()
+        rolled_back = rollback_sqlite_migration(raw)
 
-        if path is not None:
+        if rolled_back and path is not None:
             path.unlink(missing_ok=True)
 
         raise
@@ -1401,8 +1404,8 @@ def sqlite_migrate_column_edit(raw, root, db_file, models, title, proposal):
         snapshot = _new_record(raw, root, db_file, models, title)
         raw.commit()
     except BaseException:
-        raw.rollback()
-        if snapshot is not None:
+        rolled_back = rollback_sqlite_migration(raw)
+        if rolled_back and snapshot is not None:
             snapshot.unlink(missing_ok=True)
         raise
     return snapshot
@@ -1484,8 +1487,8 @@ def sqlite_migrate_additions(raw, root, db_file, models, title):
         path = _new_record(raw, root, db_file, models, title)
         raw.commit()
     except BaseException:
-        raw.rollback()
-        if path is not None:
+        rolled_back = rollback_sqlite_migration(raw)
+        if rolled_back and path is not None:
             path.unlink(missing_ok=True)
         raise
     return path
@@ -1600,8 +1603,8 @@ def sqlite_migrate_default_change(
         path = _new_record(raw, root, db_file, models, title, warnings)
         raw.commit()
     except BaseException:
-        raw.rollback()
-        if path is not None:
+        rolled_back = rollback_sqlite_migration(raw)
+        if rolled_back and path is not None:
             path.unlink(missing_ok=True)
         raise
     finally:

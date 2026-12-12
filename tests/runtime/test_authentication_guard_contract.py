@@ -166,7 +166,9 @@ def test_guest_only_sync_rejects_async_predicate():
             def post(self):
                 pytest.fail("Async predicate must not authorize a sync action")
 
-        with pytest.raises(TypeError, match="Async authentication predicates require async actions"):
+        with pytest.raises(
+            TypeError, match="Async authentication predicates require async actions"
+        ):
             Signin(_request("POST")).post()
 
 

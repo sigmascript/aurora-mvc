@@ -136,6 +136,7 @@ def test_policy_configuration_and_validation(tmp_path):
     with pytest.raises(ValueError):
         Application.from_config(config)
 
+
 @pytest.mark.parametrize(
     "original, expected",
     [

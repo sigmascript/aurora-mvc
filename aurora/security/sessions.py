@@ -54,7 +54,9 @@ class SessionSettings:
         elif self.backend == "integrated":
             if self.database_path is not None or self._project_root is None:
                 raise ValueError("Integrated sessions require a configured project database")
-            if not isinstance(self.database, str) or not re.fullmatch(r"[a-z][a-z0-9_]*", self.database):
+            if not isinstance(self.database, str) or not re.fullmatch(
+                r"[a-z][a-z0-9_]*", self.database
+            ):
                 raise ValueError("sessions.database must be a configured lowercase database name")
         else:
             raise ValueError("sessions.backend must be standalone or integrated")
@@ -342,7 +344,9 @@ def _integrated_connection_factory(settings):
                 path = root / unquote(parsed.path.lstrip("/"))
                 if path.is_symlink() or not path.is_file():
                     raise SessionStorageError("Integrated session database does not exist")
-                raw = sqlite3.connect(path.resolve().as_uri() + "?mode=rw", uri=True, isolation_level=None)
+                raw = sqlite3.connect(
+                    path.resolve().as_uri() + "?mode=rw", uri=True, isolation_level=None
+                )
                 db = Connection(raw, "sqlite")
                 raw.execute("PRAGMA foreign_keys=ON")
                 present = _sqlite_session_table(raw)
@@ -355,8 +359,14 @@ def _integrated_connection_factory(settings):
                 try:
                     db = connect(url)
                 except ImportError as error:
-                    raise SessionStorageError("Integrated session database driver is unavailable") from error
-                identify = _mysql_database_identity if db.dialect == "mysql" else _postgres_database_identity
+                    raise SessionStorageError(
+                        "Integrated session database driver is unavailable"
+                    ) from error
+                identify = (
+                    _mysql_database_identity
+                    if db.dialect == "mysql"
+                    else _postgres_database_identity
+                )
                 identify(db, parsed)
                 present = _server_session_table(db)
             if not present:
@@ -430,7 +440,9 @@ class SessionManager:
         token = session._token
 
         if session.invalidated:
-            await self._storage_call(self.store.commit, token, session._version, {}, invalidate=True)
+            await self._storage_call(
+                self.store.commit, token, session._version, {}, invalidate=True
+            )
             response.delete_cookie(
                 self.settings.cookie_name,
                 secure=self.settings.secure,

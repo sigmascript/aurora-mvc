@@ -17,9 +17,7 @@ class Account(Model):
 
 def test_native_integrity_error_and_rollback():
     with connect("sqlite:///:memory:") as db:
-        db.execute_write(
-            "CREATE TABLE nf_accounts (id INTEGER PRIMARY KEY, username TEXT UNIQUE)"
-        )
+        db.execute_write("CREATE TABLE nf_accounts (id INTEGER PRIMARY KEY, username TEXT UNIQUE)")
         accounts = Account.using(db)
         accounts.create({"username": "existing"})
         caught = None

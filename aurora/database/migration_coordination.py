@@ -13,6 +13,19 @@ _LOCK_NAME = "aurorasql:migration:history:v1"
 _PG_LOCK_KEY = int.from_bytes(sha256(_LOCK_NAME.encode()).digest()[:8], "big") & ((1 << 63) - 1)
 
 
+def rollback_sqlite_migration(raw):
+    """Confirm rollback before allowing removal of migration evidence.
+
+    An inactive transaction may already have committed, including when an
+    interrupt occurred immediately after commit. Preserve evidence in that case.
+    """
+    if not raw.in_transaction:
+        return False
+
+    raw.rollback()
+    return not raw.in_transaction
+
+
 @contextmanager
 def migration_lock(connection):
     """Hold a database-scoped lock across history preflight, DDL and journaling.

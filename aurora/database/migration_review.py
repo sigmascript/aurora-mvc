@@ -828,7 +828,6 @@ def verify_server_successor_current(connection, models, alias):
                 action = "DROP NOT NULL" if field.nullable else "SET NOT NULL"
                 alter = f"ALTER TABLE {table_name} ALTER COLUMN {column_name} {action}"
             else:
-
                 nullability = "NULL" if field.nullable else "NOT NULL"
                 alter = (
                     f"ALTER TABLE {table_name} MODIFY COLUMN {column_name} "
@@ -1271,7 +1270,8 @@ def _mysql_addition_indexes(connection, model, table):
     if not table.constraints_verified or table.unique_columns or "PRIMARY" not in table.indexes:
         return ()
     sources = {
-        source for source, _, _ in table.foreign_keys
+        source
+        for source, _, _ in table.foreign_keys
         if source in model.__columns__ and model.__columns__[source].references is not None
     }
     if not sources:
@@ -1340,8 +1340,15 @@ def review_server_model_changes(connection, models, alias, database_identity):
             if len(changes) != 1 or changes[0].kind != "create_table":
                 raise ValueError("Unsupported missing-table schema change")
 
-            if any(field.model_reference or field.on_update != "NO ACTION" or field.on_delete != "NO ACTION" for field in model.__columns__.values()):
-                raise ValueError("New extended foreign keys require separate server migration review")
+            if any(
+                field.model_reference
+                or field.on_update != "NO ACTION"
+                or field.on_delete != "NO ACTION"
+                for field in model.__columns__.values()
+            ):
+                raise ValueError(
+                    "New extended foreign keys require separate server migration review"
+                )
             statement = create_table_sql(model, dialect, models=ordered)
             proposals.append(({"kind": "create_table", "table": model.__table_name__}, statement))
             continue
@@ -2132,12 +2139,19 @@ def _review_ordinary_rebuild(raw, root, db_file, models, kind):
                 )
 
             if field.references is not None:
-                if field.primary_key or field.unique or field.server_default is not None or field.default is not None:
+                if (
+                    field.primary_key
+                    or field.unique
+                    or field.server_default is not None
+                    or field.default is not None
+                ):
                     raise UnsafeTableTransition(
                         f"Cannot add {table}.{name}: referenced additions with keys or defaults need separate review"
                     )
             else:
-                _sqlite_additive_column_sql(model, name, allow_empty_required=required_without_default)
+                _sqlite_additive_column_sql(
+                    model, name, allow_empty_required=required_without_default
+                )
             continue
         if (
             field.primary_key
@@ -2334,9 +2348,7 @@ def review_sqlite_forward_change(root, db_file, models, alias):
 
     # Inspection and approval precede every schema-writing connection.
 
-    with Connection(
-        sqlite3.connect(db_file.as_uri() + "?mode=ro", uri=True), "sqlite"
-    ) as checked:
+    with Connection(sqlite3.connect(db_file.as_uri() + "?mode=ro", uri=True), "sqlite") as checked:
         _, prior = read_history(checked._raw, root, db_file)
         prior_tables = {entry["name"] for entry in prior["models"]}
         removed_tables = prior_tables - {model.__table_name__ for model in models}
@@ -2539,7 +2551,16 @@ def review_sqlite_forward_change(root, db_file, models, alias):
         raise ValueError("Unsupported model change; database unchanged")
     if removal is not None and any(change.kind != "create_table" for change in changes):
         raise ValueError("Table removal can only be combined with new tables")
-    return plans, changes, removal, column_removal, edit, ordinary_edit, length_edit, table_transition
+    return (
+        plans,
+        changes,
+        removal,
+        column_removal,
+        edit,
+        ordinary_edit,
+        length_edit,
+        table_transition,
+    )
 
 
 def server_forward_change_kind(previous, desired):
@@ -2640,4 +2661,6 @@ def migration_review_reason(error):
         "Unsupported model change; database unchanged",
     }:
         return reason
-    return "Migration eligibility could not be verified; inspect model changes and migration history."
+    return (
+        "Migration eligibility could not be verified; inspect model changes and migration history."
+    )

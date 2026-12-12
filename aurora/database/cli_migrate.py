@@ -205,8 +205,14 @@ def run_model_migration(args):
         from .migration_review import review_sqlite_forward_change
 
         (
-            plans, changes, removal, column_removal, edit, ordinary_edit,
-            length_edit, table_transition,
+            plans,
+            changes,
+            removal,
+            column_removal,
+            edit,
+            ordinary_edit,
+            length_edit,
+            table_transition,
         ) = review_sqlite_forward_change(root, db_file, models, args.database)
         # Destructive table and column paths keep their separate confirmations,
         # including target-specific authorization when stored values exist.

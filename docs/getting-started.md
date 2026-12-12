@@ -12,7 +12,15 @@ From the Aurora repository, install the framework and development tools:
 python -m pip install -e '.[dev]'
 ```
 
-The development extra includes Uvicorn. Check the installed CLI with `aurora --help`.
+The development extra includes Uvicorn and a security-patched minimum h11 version.
+Check the installed CLI with `aurora --help` and dependency consistency with
+`python -m pip check`. If you install an ASGI server separately, keep it and
+its HTTP protocol dependencies supported and security-patched. Do not execute
+untrusted Jinja templates as application code.
+
+Optional MySQL and PostgreSQL drivers can be installed from the repository with
+`python -m pip install -e '.[dev,mysql,postgresql]'`. Install only the extras
+your project needs; consult the database guide for native server configuration.
 
 ## Create your first site
 

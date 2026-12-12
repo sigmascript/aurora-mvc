@@ -317,7 +317,9 @@ def run_init_check(args):
                 if integrated_sessions and report["status"] in ("EMPTY", "ALREADY_INITIALIZED"):
                     from .schema_inspection import _sqlite_session_table
 
-                    report["integrated_sessions"] = "VERIFIED" if _sqlite_session_table(raw) else "PENDING"
+                    report["integrated_sessions"] = (
+                        "VERIFIED" if _sqlite_session_table(raw) else "PENDING"
+                    )
     elif parsed.scheme == "postgresql+psycopg":
         with config.connect(args.database) as connection:
             report = _postgres_read_only_preflight(
@@ -326,7 +328,9 @@ def run_init_check(args):
             report["write_enabled"] = False
             report["proposal_sha256"] = (
                 _postgres_approval_digest(
-                    models, args.database, _postgres_database_identity(connection, parsed),
+                    models,
+                    args.database,
+                    _postgres_database_identity(connection, parsed),
                     **({"integrated_sessions": True} if integrated_sessions else {}),
                 )
                 if report["status"] == "EMPTY" and not _unsafe_warnings(report)
@@ -336,7 +340,9 @@ def run_init_check(args):
             if integrated_sessions and report["status"] in ("EMPTY", "ALREADY_INITIALIZED"):
                 from .schema_inspection import _server_session_table
 
-                report["integrated_sessions"] = "VERIFIED" if _server_session_table(connection) else "PENDING"
+                report["integrated_sessions"] = (
+                    "VERIFIED" if _server_session_table(connection) else "PENDING"
+                )
     else:
         # MySQL remains read-only by convention; a dedicated permission-limited
         # account is required until its own guarded preflight is implemented.
@@ -347,7 +353,9 @@ def run_init_check(args):
             if integrated_sessions and report["status"] in ("EMPTY", "ALREADY_INITIALIZED"):
                 from .schema_inspection import _server_session_table
 
-                report["integrated_sessions"] = "VERIFIED" if _server_session_table(connection) else "PENDING"
+                report["integrated_sessions"] = (
+                    "VERIFIED" if _server_session_table(connection) else "PENDING"
+                )
 
     if integrated_sessions and report["status"] == "MISSING_DATABASE":
         report["integrated_sessions"] = "PENDING"
@@ -655,9 +663,14 @@ def run_init_apply(args):
         models = _validate_initial_models(
             models, "mysql" if scheme.startswith("mysql") else "postgresql"
         )
-        integrated = _integrated_sessions_selected(Path(args.config).resolve().parent, args.database, config)
+        integrated = _integrated_sessions_selected(
+            Path(args.config).resolve().parent, args.database, config
+        )
         created = provision_database(
-            url, models, alias=args.database, confirm=getattr(args, "confirm", None),
+            url,
+            models,
+            alias=args.database,
+            confirm=getattr(args, "confirm", None),
             **({"integrated_sessions": True} if integrated else {}),
         )
         if not created:
@@ -683,8 +696,11 @@ def _recheck_session_configuration(args, root, url):
     from aurora.core.project_policy import project_is_production
 
     config, _ = _load_config(args.config)
-    if (project_is_production(root) or config.resolve(args.database) != url
-        or not _integrated_sessions_selected(root, args.database, config)):
+    if (
+        project_is_production(root)
+        or config.resolve(args.database) != url
+        or not _integrated_sessions_selected(root, args.database, config)
+    ):
         raise RuntimeError("Session provisioning configuration changed after approval")
 
 
@@ -694,14 +710,33 @@ def _enable_server_sessions(args, connection, models, root, url, parsed, identit
     from .initialization import provision_server_sessions
 
     if args.approve is not None or args.confirm not in (None, "yes", "y"):
-        raise ValueError("Enable-later session provisioning requires --confirm yes or interactive confirmation")
-    print(f"Database: {args.database} ({connection.dialect}) — create verified internal table __sessions__")
-    if args.confirm is None and (not sys.stdin.isatty() or input("Provision integrated sessions? [y/N]: ").strip().lower() not in ("y", "yes")):
+        raise ValueError(
+            "Enable-later session provisioning requires --confirm yes or interactive confirmation"
+        )
+    print(
+        f"Database: {args.database} ({connection.dialect}) — create verified internal table __sessions__"
+    )
+    if args.confirm is None and (
+        not sys.stdin.isatty()
+        or input("Provision integrated sessions? [y/N]: ").strip().lower() not in ("y", "yes")
+    ):
         print("Session provisioning not approved; no changes made.")
         return 0
     _recheck_session_configuration(args, root, url)
-    created = provision_server_sessions(connection, root, args.database, models, parsed=parsed, expected_identity=identity, confirm=True)
-    print("Integrated session table provisioned." if created else "Integrated session table already verified; no changes made.")
+    created = provision_server_sessions(
+        connection,
+        root,
+        args.database,
+        models,
+        parsed=parsed,
+        expected_identity=identity,
+        confirm=True,
+    )
+    print(
+        "Integrated session table provisioned."
+        if created
+        else "Integrated session table already verified; no changes made."
+    )
     return 0
 
 
@@ -718,18 +753,29 @@ def _run_init_apply_existing(args):
 
         with config.connect(args.database) as connection:
             identity = _postgres_database_identity(connection, parsed)
-            digest = (_postgres_approval_digest(models, args.database, identity, integrated_sessions=True)
-                      if integrated_sessions else _postgres_approval_digest(models, args.database, identity))
+            digest = (
+                _postgres_approval_digest(models, args.database, identity, integrated_sessions=True)
+                if integrated_sessions
+                else _postgres_approval_digest(models, args.database, identity)
+            )
 
             report = _postgres_read_only_preflight(
                 connection, models, args.database, project_root=base_dir
             )
             if integrated_sessions and report["status"] == "ALREADY_INITIALIZED":
                 from .schema_inspection import _server_session_table
+
                 if not _server_session_table(connection):
-                    return _enable_server_sessions(args, connection, models, base_dir, url, parsed, identity)
-            decision, result = (_server_initial_decision(args, report, digest, models, "PostgreSQL", integrated_sessions=True)
-                                if integrated_sessions else _server_initial_decision(args, report, digest, models, "PostgreSQL"))
+                    return _enable_server_sessions(
+                        args, connection, models, base_dir, url, parsed, identity
+                    )
+            decision, result = (
+                _server_initial_decision(
+                    args, report, digest, models, "PostgreSQL", integrated_sessions=True
+                )
+                if integrated_sessions
+                else _server_initial_decision(args, report, digest, models, "PostgreSQL")
+            )
 
             if decision is None:
                 return result
@@ -763,18 +809,29 @@ def _run_init_apply_existing(args):
 
         with config.connect(args.database) as connection:
             identity = _mysql_database_identity(connection, parsed)
-            digest = (_mysql_approval_digest(models, args.database, identity, integrated_sessions=True)
-                      if integrated_sessions else _mysql_approval_digest(models, args.database, identity))
+            digest = (
+                _mysql_approval_digest(models, args.database, identity, integrated_sessions=True)
+                if integrated_sessions
+                else _mysql_approval_digest(models, args.database, identity)
+            )
 
             report = _mysql_read_only_preflight(
                 connection, models, args.database, project_root=base_dir
             )
             if integrated_sessions and report["status"] == "ALREADY_INITIALIZED":
                 from .schema_inspection import _server_session_table
+
                 if not _server_session_table(connection):
-                    return _enable_server_sessions(args, connection, models, base_dir, url, parsed, identity)
-            decision, result = (_server_initial_decision(args, report, digest, models, "MySQL", integrated_sessions=True)
-                                if integrated_sessions else _server_initial_decision(args, report, digest, models, "MySQL"))
+                    return _enable_server_sessions(
+                        args, connection, models, base_dir, url, parsed, identity
+                    )
+            decision, result = (
+                _server_initial_decision(
+                    args, report, digest, models, "MySQL", integrated_sessions=True
+                )
+                if integrated_sessions
+                else _server_initial_decision(args, report, digest, models, "MySQL")
+            )
 
             if decision is None:
                 return result
@@ -810,7 +867,9 @@ def _run_init_apply_existing(args):
 
     db_file = _sqlite_init_path(parsed, base_dir)
 
-    digest = _approval_digest(models, args.database, db_file, integrated_sessions=integrated_sessions)
+    digest = _approval_digest(
+        models, args.database, db_file, integrated_sessions=integrated_sessions
+    )
     confirm_value = getattr(args, "confirm", None)
     simple_confirm = args.approve is None and confirm_value in ("yes", "y")
     interactive = args.approve is None and confirm_value is None
@@ -836,7 +895,8 @@ def _run_init_apply_existing(args):
             from .schema_inspection import _sqlite_session_table
 
             provision_sessions = (
-                integrated_sessions and preflight["status"] == "ALREADY_INITIALIZED"
+                integrated_sessions
+                and preflight["status"] == "ALREADY_INITIALIZED"
                 and not _sqlite_session_table(checked._raw)
             )
 
@@ -844,21 +904,37 @@ def _run_init_apply_existing(args):
             import sys
 
             if not (interactive or simple_confirm):
-                raise ValueError("Enable-later session provisioning requires --confirm yes or interactive confirmation")
-            print(f"Database: {args.database} (SQLite) — create verified internal table __sessions__")
-            if interactive and (not sys.stdin.isatty() or input("Provision integrated sessions? [y/N]: ").strip().lower() not in ("y", "yes")):
+                raise ValueError(
+                    "Enable-later session provisioning requires --confirm yes or interactive confirmation"
+                )
+            print(
+                f"Database: {args.database} (SQLite) — create verified internal table __sessions__"
+            )
+            if interactive and (
+                not sys.stdin.isatty()
+                or input("Provision integrated sessions? [y/N]: ").strip().lower()
+                not in ("y", "yes")
+            ):
                 print("Session provisioning not approved; no changes made.")
                 return 0
             current_config, _ = _load_config(args.config)
-            if current_config.resolve(args.database) != url or not _integrated_sessions_selected(base_dir, args.database, current_config):
+            if current_config.resolve(args.database) != url or not _integrated_sessions_selected(
+                base_dir, args.database, current_config
+            ):
                 raise RuntimeError("Session provisioning configuration changed after approval")
             from contextlib import closing
 
             from .initialization import sqlite_provision_sessions
 
-            with closing(sqlite3.connect(db_file.as_uri() + "?mode=rw", uri=True, isolation_level=None)) as raw:
+            with closing(
+                sqlite3.connect(db_file.as_uri() + "?mode=rw", uri=True, isolation_level=None)
+            ) as raw:
                 created = sqlite_provision_sessions(raw, base_dir, db_file, models, confirm=True)
-            print("Integrated session table provisioned." if created else "Integrated session table already verified; no changes made.")
+            print(
+                "Integrated session table provisioned."
+                if created
+                else "Integrated session table already verified; no changes made."
+            )
             return 0
 
         if preflight["status"] == "ALREADY_INITIALIZED":
@@ -955,8 +1031,11 @@ def _run_init_apply_existing(args):
         from aurora.core.project_policy import project_is_production
 
         current_config, _ = _load_config(args.config)
-        if (project_is_production(base_dir) or current_config.resolve(args.database) != url
-            or not _integrated_sessions_selected(base_dir, args.database, current_config)):
+        if (
+            project_is_production(base_dir)
+            or current_config.resolve(args.database) != url
+            or not _integrated_sessions_selected(base_dir, args.database, current_config)
+        ):
             raise RuntimeError("Session initialization configuration changed after approval")
 
     if create_file:
@@ -978,7 +1057,11 @@ def _run_init_apply_existing(args):
         # A fresh project must use the approved single-table history; old
         # databases remain on their verified compatibility path.
         record = initialize(
-            connection._raw, base_dir, db_file, models, title,
+            connection._raw,
+            base_dir,
+            db_file,
+            models,
+            title,
             integrated_sessions=integrated_sessions,
         )
 

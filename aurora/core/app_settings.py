@@ -130,7 +130,9 @@ def _session_options(document, source):
         if not isinstance(filename, str) or not re.fullmatch(
             r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.sqlite3?", filename
         ):
-            raise ValueError("sessions.path must be a safe project-local .sqlite or .sqlite3 filename")
+            raise ValueError(
+                "sessions.path must be a safe project-local .sqlite or .sqlite3 filename"
+            )
         if filename.startswith(".") or ".." in filename:
             raise ValueError("sessions.path must not contain traversal or hidden components")
         path = root / filename
@@ -140,7 +142,9 @@ def _session_options(document, source):
     elif backend == "integrated":
         if "path" in config:
             raise ValueError("Integrated sessions cannot specify path")
-        kwargs.update(database_path=None, backend=backend, database=config.get("database"), _project_root=root)
+        kwargs.update(
+            database_path=None, backend=backend, database=config.get("database"), _project_root=root
+        )
     else:
         raise ValueError("sessions.backend must be standalone or integrated")
 

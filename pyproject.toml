@@ -13,7 +13,7 @@ authors = [
     { name = "Aurora MVC Team" }
 ]
 dependencies = [
-    "Jinja2>=3.1",
+    "Jinja2>=3.1.6",
 ]
 
 [project.urls]
@@ -22,13 +22,14 @@ Repository = "https://github.com/sigmascript/aurora-mvc"
 
 [project.optional-dependencies]
 mysql = [
-    "PyMySQL>=1.1,<2",
+    "PyMySQL>=1.1.1,<2",
 ]
 postgresql = [
     "psycopg>=3.1,<4",
 ]
 dev = [
     "uvicorn>=0.30",
+    "h11>=0.16.0",
     "pytest>=8.0",
     "ruff==0.17.6",
     "tomli>=2.0; python_version < '3.11'",

@@ -19,7 +19,14 @@ def mysql_catalog():
     for row in rows:
         row.update(nullable="NO", default_sql=None, extra="", generated="")
     db.fetch_all.side_effect = [
-        [{"name": "__sessions__", "kind": "BASE TABLE", "engine": "InnoDB", "marker": "aurora.sessions.v1"}],
+        [
+            {
+                "name": "__sessions__",
+                "kind": "BASE TABLE",
+                "engine": "InnoDB",
+                "marker": "aurora.sessions.v1",
+            }
+        ],
         rows,
         [{"name": "PRIMARY", "col": "token_hash", "non_unique": 0, "position": 1, "prefix": None}],
         [{"kind": "PRIMARY KEY"}],
@@ -31,17 +38,34 @@ def postgres_catalog():
     db = Mock(dialect="postgresql")
     db.fetch_first.return_value = None
     db.fetch_all.side_effect = [
-        [{"name": "__sessions__", "kind": "r", "persistence": "p", "partitioned": False,
-          "inherited": False, "rls": False, "force_rls": False, "resolves": True}],
+        [
+            {
+                "name": "__sessions__",
+                "kind": "r",
+                "persistence": "p",
+                "partitioned": False,
+                "inherited": False,
+                "rls": False,
+                "force_rls": False,
+                "resolves": True,
+            }
+        ],
         [{"name": "aurora_sessions_v1", "kind": "p", "deferrable": False, "validated": True}],
         [{"valid": True, "ready": True, "primary_key": True, "keys": 1, "columns": 1}],
     ]
-    table = TableInfo("__sessions__", True, (
-        ColumnInfo("token_hash", "character varying(64)", False, True),
-        ColumnInfo("data", "text", False, False),
-        ColumnInfo("expires_at", "double precision", False, False),
-        ColumnInfo("version", "bigint", False, False),
-    ), indexes=("aurora_sessions_v1",), constraints_verified=True, uniqueness_verified=True)
+    table = TableInfo(
+        "__sessions__",
+        True,
+        (
+            ColumnInfo("token_hash", "character varying(64)", False, True),
+            ColumnInfo("data", "text", False, False),
+            ColumnInfo("expires_at", "double precision", False, False),
+            ColumnInfo("version", "bigint", False, False),
+        ),
+        indexes=("aurora_sessions_v1",),
+        constraints_verified=True,
+        uniqueness_verified=True,
+    )
     return db, table
 
 
@@ -57,7 +81,16 @@ def test_mysql_verified_schema_and_nontransactional_refusal():
     db = mysql_catalog()
     assert _server_session_table(db)
     db = mysql_catalog()
-    db.fetch_all.side_effect = [[{"name": "__sessions__", "kind": "BASE TABLE", "engine": "MyISAM", "marker": "aurora.sessions.v1"}]]
+    db.fetch_all.side_effect = [
+        [
+            {
+                "name": "__sessions__",
+                "kind": "BASE TABLE",
+                "engine": "MyISAM",
+                "marker": "aurora.sessions.v1",
+            }
+        ]
+    ]
     with pytest.raises(RuntimeError, match="Conflicting"):
         _server_session_table(db)
     db.execute_write.assert_not_called()

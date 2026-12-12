@@ -79,7 +79,9 @@ def test_session_load_failure_does_not_dispatch(tmp_path):
 
 @pytest.mark.parametrize("invalidate", [False, True])
 @pytest.mark.parametrize("error_type", [sqlite3.OperationalError, OSError, SessionConflict])
-def test_session_save_failure_discards_success_and_cookie(tmp_path, monkeypatch, invalidate, error_type):
+def test_session_save_failure_discards_success_and_cookie(
+    tmp_path, monkeypatch, invalidate, error_type
+):
     app = Application(sessions=SessionSettings(str(tmp_path / "sessions.db")))
     store = app.session_manager.store
     token = store.commit(None, None, {"user": 1})

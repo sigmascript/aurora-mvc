@@ -521,7 +521,9 @@ def _build_parser() -> argparse.ArgumentParser:
         "--model", action="append", default=[], metavar="MODULE:CLASS", help=argparse.SUPPRESS
     )
     init.set_defaults(models_config="aurora_models.json")
-    sync = db_actions.add_parser("migrate", help="Review and apply supported database schema changes")
+    sync = db_actions.add_parser(
+        "migrate", help="Review and apply supported database schema changes"
+    )
     sync.add_argument(
         "-c", "--change", dest="changes", help="JSON file describing explicit schema changes"
     )
@@ -880,7 +882,10 @@ def main(argv: list[str] | None = None) -> int:
         try:
             return run_model_migration(args)
         except KeyboardInterrupt:
-            parser.exit(130, "aurora: Database command interrupted. Inspect history and run db check before retrying.\n")
+            parser.exit(
+                130,
+                "aurora: Database command interrupted. Inspect history and run db check before retrying.\n",
+            )
         except Exception as exc:
             from aurora.database.migration_review import UnsafeTableTransition
 
@@ -944,7 +949,10 @@ def main(argv: list[str] | None = None) -> int:
         try:
             return run_check(args)
         except KeyboardInterrupt:
-            parser.exit(130, "aurora: Database command interrupted. Inspect history and run db check before retrying.\n")
+            parser.exit(
+                130,
+                "aurora: Database command interrupted. Inspect history and run db check before retrying.\n",
+            )
         except Exception as exc:
             parser.exit(1, _database_failure(exc, args, "check"))
 
@@ -990,7 +998,10 @@ def main(argv: list[str] | None = None) -> int:
 
             return run_init_apply(args)
         except KeyboardInterrupt:
-            parser.exit(130, "aurora: Database command interrupted. Inspect history and run db check before retrying.\n")
+            parser.exit(
+                130,
+                "aurora: Database command interrupted. Inspect history and run db check before retrying.\n",
+            )
         except ValueError as exc:
             if str(exc) == "At least one model is required":
                 parser.exit(

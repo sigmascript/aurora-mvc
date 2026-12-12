@@ -63,20 +63,26 @@ def _sqlite_session_table(raw):
     ]
     if sorted(tuple(row) for row in objects) != sorted(expected):
         raise RuntimeError("Conflicting __sessions__ SQLite schema; manual review required")
-    if raw.execute(
-        "SELECT 1 FROM sqlite_temp_master WHERE lower(name)='__sessions__' "
-        "OR lower(tbl_name)='__sessions__'"
-    ).fetchone() is not None:
+    if (
+        raw.execute(
+            "SELECT 1 FROM sqlite_temp_master WHERE lower(name)='__sessions__' "
+            "OR lower(tbl_name)='__sessions__'"
+        ).fetchone()
+        is not None
+    ):
         raise RuntimeError("Temporary object shadows the integrated session table")
     # A user table must never depend on the framework's revocable records.
     for (table,) in raw.execute(
         "SELECT name FROM main.sqlite_master WHERE type='table' "
         "AND name NOT LIKE 'sqlite_%' AND name!='__sessions__'"
     ):
-        if raw.execute(
-            "SELECT 1 FROM pragma_foreign_key_list(?, 'main') WHERE lower(\"table\")='__sessions__'",
-            (table,),
-        ).fetchone() is not None:
+        if (
+            raw.execute(
+                "SELECT 1 FROM pragma_foreign_key_list(?, 'main') WHERE lower(\"table\")='__sessions__'",
+                (table,),
+            ).fetchone()
+            is not None
+        ):
             raise RuntimeError("Application foreign key references __sessions__")
     return True
 
@@ -88,9 +94,9 @@ _SERVER_SESSION_DDL = {
         "ENGINE=InnoDB COMMENT='aurora.sessions.v1'"
     ),
     "postgresql": (
-        'CREATE TABLE __sessions__ (token_hash VARCHAR(64) NOT NULL, data TEXT NOT NULL, '
-        'expires_at DOUBLE PRECISION NOT NULL, version BIGINT NOT NULL, '
-        'CONSTRAINT aurora_sessions_v1 PRIMARY KEY (token_hash))'
+        "CREATE TABLE __sessions__ (token_hash VARCHAR(64) NOT NULL, data TEXT NOT NULL, "
+        "expires_at DOUBLE PRECISION NOT NULL, version BIGINT NOT NULL, "
+        "CONSTRAINT aurora_sessions_v1 PRIMARY KEY (token_hash))"
     ),
 }
 
@@ -111,31 +117,57 @@ def _server_session_table(connection):
         )
         if not objects:
             return False
-        if objects != [{"name": "__sessions__", "kind": "BASE TABLE", "engine": "InnoDB", "marker": "aurora.sessions.v1"}]:
+        if objects != [
+            {
+                "name": "__sessions__",
+                "kind": "BASE TABLE",
+                "engine": "InnoDB",
+                "marker": "aurora.sessions.v1",
+            }
+        ]:
             raise RuntimeError("Conflicting MySQL __sessions__ object")
         columns = connection.fetch_all(
             "SELECT COLUMN_NAME AS name,COLUMN_TYPE AS kind,IS_NULLABLE AS nullable,"
             "COLUMN_DEFAULT AS default_sql,EXTRA AS extra,GENERATION_EXPRESSION AS `generated`,"
             "COLLATION_NAME AS collation FROM information_schema.COLUMNS "
-            "WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=:name ORDER BY ORDINAL_POSITION", params,
+            "WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=:name ORDER BY ORDINAL_POSITION",
+            params,
         )
-        expected = [("token_hash", "varchar(64)"), ("data", "longtext"), ("expires_at", "double"), ("version", "bigint")]
-        observed = [(row["name"], row["kind"].lower().replace("bigint(20)", "bigint")) for row in columns]
-        if observed != expected or any(
-            row["nullable"] != "NO" or row["default_sql"] is not None or row["extra"] or row["generated"]
-            for row in columns
-        ) or columns[0]["collation"] != "ascii_bin":
+        expected = [
+            ("token_hash", "varchar(64)"),
+            ("data", "longtext"),
+            ("expires_at", "double"),
+            ("version", "bigint"),
+        ]
+        observed = [
+            (row["name"], row["kind"].lower().replace("bigint(20)", "bigint")) for row in columns
+        ]
+        if (
+            observed != expected
+            or any(
+                row["nullable"] != "NO"
+                or row["default_sql"] is not None
+                or row["extra"]
+                or row["generated"]
+                for row in columns
+            )
+            or columns[0]["collation"] != "ascii_bin"
+        ):
             raise RuntimeError("Unverified MySQL __sessions__ columns")
         keys = connection.fetch_all(
             "SELECT INDEX_NAME AS name,COLUMN_NAME AS col,NON_UNIQUE AS non_unique,SEQ_IN_INDEX AS position,"
             "SUB_PART AS prefix FROM information_schema.STATISTICS "
-            "WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=:name", params,
+            "WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=:name",
+            params,
         )
-        if keys != [{"name": "PRIMARY", "col": "token_hash", "non_unique": 0, "position": 1, "prefix": None}]:
+        if keys != [
+            {"name": "PRIMARY", "col": "token_hash", "non_unique": 0, "position": 1, "prefix": None}
+        ]:
             raise RuntimeError("Unverified MySQL __sessions__ primary key")
         constraints = connection.fetch_all(
             "SELECT CONSTRAINT_TYPE AS kind FROM information_schema.TABLE_CONSTRAINTS "
-            "WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=:name", params,
+            "WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=:name",
+            params,
         )
         if constraints != [{"kind": "PRIMARY KEY"}]:
             raise RuntimeError("Unexpected MySQL __sessions__ constraint")
@@ -154,33 +186,60 @@ def _server_session_table(connection):
         "c.relispartition AS partitioned,c.relhassubclass AS inherited,c.relrowsecurity AS rls,"
         "c.relforcerowsecurity AS force_rls,c.oid=to_regclass(:name) AS resolves "
         "FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace "
-        "WHERE n.nspname=current_schema() AND lower(c.relname)=:name", params,
+        "WHERE n.nspname=current_schema() AND lower(c.relname)=:name",
+        params,
     )
     if not objects:
-        if connection.fetch_first("SELECT to_regclass(:name) AS target", params)["target"] is not None:
+        if (
+            connection.fetch_first("SELECT to_regclass(:name) AS target", params)["target"]
+            is not None
+        ):
             raise RuntimeError("PostgreSQL __sessions__ resolves outside the selected schema")
         return False
-    if objects != [{"name": "__sessions__", "kind": "r", "persistence": "p", "partitioned": False,
-                    "inherited": False, "rls": False, "force_rls": False, "resolves": True}]:
+    if objects != [
+        {
+            "name": "__sessions__",
+            "kind": "r",
+            "persistence": "p",
+            "partitioned": False,
+            "inherited": False,
+            "rls": False,
+            "force_rls": False,
+            "resolves": True,
+        }
+    ]:
         raise RuntimeError("Conflicting PostgreSQL __sessions__ object")
     table = inspect_table(connection, "__sessions__")
-    expected = [ColumnInfo("token_hash", "character varying(64)", False, True),
-                ColumnInfo("data", "text", False, False),
-                ColumnInfo("expires_at", "double precision", False, False),
-                ColumnInfo("version", "bigint", False, False)]
-    if not table.exists or list(table.columns) != expected or table.indexes != ("aurora_sessions_v1",) or table.foreign_keys or table.unique_columns or not table.constraints_verified:
+    expected = [
+        ColumnInfo("token_hash", "character varying(64)", False, True),
+        ColumnInfo("data", "text", False, False),
+        ColumnInfo("expires_at", "double precision", False, False),
+        ColumnInfo("version", "bigint", False, False),
+    ]
+    if (
+        not table.exists
+        or list(table.columns) != expected
+        or table.indexes != ("aurora_sessions_v1",)
+        or table.foreign_keys
+        or table.unique_columns
+        or not table.constraints_verified
+    ):
         raise RuntimeError("Unverified PostgreSQL __sessions__ schema")
     keys = connection.fetch_all(
         "SELECT conname AS name,contype AS kind,condeferrable AS deferrable,convalidated AS validated "
         "FROM pg_catalog.pg_constraint WHERE conrelid=to_regclass(:name)"
-        + _POSTGRES_CONSTRAINT_INVENTORY, params,
+        + _POSTGRES_CONSTRAINT_INVENTORY,
+        params,
     )
-    if keys != [{"name": "aurora_sessions_v1", "kind": "p", "deferrable": False, "validated": True}]:
+    if keys != [
+        {"name": "aurora_sessions_v1", "kind": "p", "deferrable": False, "validated": True}
+    ]:
         raise RuntimeError("Unexpected PostgreSQL __sessions__ constraints")
     indexes = connection.fetch_all(
         "SELECT indisvalid AS valid,indisready AS ready,indisprimary AS primary_key,"
         "indnkeyatts AS keys,indnatts AS columns FROM pg_catalog.pg_index "
-        "WHERE indrelid=to_regclass(:name)", params,
+        "WHERE indrelid=to_regclass(:name)",
+        params,
     )
     if indexes != [{"valid": True, "ready": True, "primary_key": True, "keys": 1, "columns": 1}]:
         raise RuntimeError("Unverified PostgreSQL __sessions__ primary key")

@@ -686,7 +686,8 @@ def run_check(args):
         from aurora.cli import _database_failure
 
         return _print_readiness(
-            args, "BLOCKED",
+            args,
+            "BLOCKED",
             _database_failure(error, args, "check").removeprefix("aurora: ").strip(),
         )
 
@@ -720,7 +721,8 @@ def run_check(args):
         return _print_readiness(
             args,
             "BLOCKED",
-            reason or "Selected model declarations are invalid or unsupported; review model fields and references.",
+            reason
+            or "Selected model declarations are invalid or unsupported; review model fields and references.",
         )
 
     integrated = _integrated_sessions_selected(base_dir, args.database, config)
@@ -733,16 +735,22 @@ def run_check(args):
 
         if not db_file.exists():
             return _print_readiness(
-                args, "READY", "Database is empty or missing; initialization can be reviewed.",
+                args,
+                "READY",
+                "Database is empty or missing; initialization can be reviewed.",
                 init_command=init_command,
             )
 
-        raw = sqlite3.connect(db_file.resolve().as_uri() + "?mode=ro", uri=True, isolation_level=None)
+        raw = sqlite3.connect(
+            db_file.resolve().as_uri() + "?mode=ro", uri=True, isolation_level=None
+        )
         with Connection(raw, "sqlite") as connection:
             report = _preflight(connection, models, args.database, project_root=base_dir)
             if report["status"] == "EMPTY":
                 return _print_readiness(
-                    args, "READY", "Database is empty or missing; initialization can be reviewed.",
+                    args,
+                    "READY",
+                    "Database is empty or missing; initialization can be reviewed.",
                     init_command=init_command,
                 )
             if integrated and report["status"] == "ALREADY_INITIALIZED":
@@ -750,8 +758,11 @@ def run_check(args):
 
                 if not _sqlite_session_table(raw):
                     return _print_readiness(
-                        args, "UP_TO_DATE", "Model schema is current; integrated sessions are pending.",
-                        init_command=init_command, sessions="PENDING",
+                        args,
+                        "UP_TO_DATE",
+                        "Model schema is current; integrated sessions are pending.",
+                        init_command=init_command,
+                        sessions="PENDING",
                     )
 
     if dialect in ("mysql", "postgresql"):
@@ -762,19 +773,24 @@ def run_check(args):
                 dialect == "postgresql" and is_verified_missing_postgres(error, url)
             ):
                 return _print_readiness(
-                    args, "READY",
+                    args,
+                    "READY",
                     "Selected database is missing; creation requires appropriate privileges and confirmation.",
                     init_command=init_command,
                 )
             from aurora.cli import _database_failure
 
             return _print_readiness(
-                args, "BLOCKED", _database_failure(error, args, "check").removeprefix("aurora: ").strip()
+                args,
+                "BLOCKED",
+                _database_failure(error, args, "check").removeprefix("aurora: ").strip(),
             )
 
         with connection:
             preflight = (
-                _postgres_read_only_preflight if dialect == "postgresql" else _mysql_read_only_preflight
+                _postgres_read_only_preflight
+                if dialect == "postgresql"
+                else _mysql_read_only_preflight
             )
             report = preflight(connection, models, args.database, project_root=base_dir)
             sessions = None
@@ -785,15 +801,19 @@ def run_check(args):
 
         if report["status"] == "EMPTY":
             return _print_readiness(
-                args, "READY", "Database is empty; initialization can be reviewed.",
+                args,
+                "READY",
+                "Database is empty; initialization can be reviewed.",
                 init_command=init_command,
             )
         if report["status"] == "ALREADY_INITIALIZED":
             pending = sessions == "PENDING"
             return _print_readiness(
-                args, "UP_TO_DATE",
+                args,
+                "UP_TO_DATE",
                 "Model schema is current; integrated sessions are pending." if pending else None,
-                init_command=init_command if pending else None, sessions=sessions,
+                init_command=init_command if pending else None,
+                sessions=sessions,
             )
 
         # Initialization refusal is not automatically migration refusal.

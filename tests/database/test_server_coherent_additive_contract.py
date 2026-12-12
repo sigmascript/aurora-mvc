@@ -220,8 +220,9 @@ def test_independent_table_addition_with_unchanged_extended_fk(monkeypatch, dial
     def plan(connection, model, *, models):
         assert Parent in models and Child in models and Independent in models
         if model is Independent:
-            return SchemaPlan(model.__table_name__, False,
-                              (SchemaChange("create_table", None, "missing"),), ())
+            return SchemaPlan(
+                model.__table_name__, False, (SchemaChange("create_table", None, "missing"),), ()
+            )
         return SchemaPlan(model.__table_name__, True, (), ())
 
     monkeypatch.setattr(reviewer, "plan_schema", plan)
@@ -262,8 +263,13 @@ def test_mysql_plain_addition_preserves_only_verified_fk_index(monkeypatch, chan
         priority = column(int, nullable=True)
 
     row = {
-        "name": "owner_id", "col": "owner_id", "non_unique": 1,
-        "position": 1, "method": "BTREE", "prefix_length": None, "direction": "A",
+        "name": "owner_id",
+        "col": "owner_id",
+        "non_unique": 1,
+        "position": 1,
+        "method": "BTREE",
+        "prefix_length": None,
+        "direction": "A",
     }
     rows = [row]
     if change == "unrelated":
@@ -280,21 +286,34 @@ def test_mysql_plain_addition_preserves_only_verified_fk_index(monkeypatch, chan
         rows.append(dict(row, col="title", position=2))
 
     parent = TableInfo(
-        "br05_member", True, (ColumnInfo("id", "bigint", False, True),),
-        indexes=("PRIMARY",), constraints_verified=True, uniqueness_verified=True,
+        "br05_member",
+        True,
+        (ColumnInfo("id", "bigint", False, True),),
+        indexes=("PRIMARY",),
+        constraints_verified=True,
+        uniqueness_verified=True,
         foreign_key_actions=(),
     )
     child = TableInfo(
-        "br05_note", True,
+        "br05_note",
+        True,
         (
             ColumnInfo("id", "bigint", False, True),
             ColumnInfo("owner_id", "bigint", False, False),
-            ColumnInfo("title", "varchar(80)" if change == "existing_edit" else "varchar(100)", False, False),
+            ColumnInfo(
+                "title",
+                "varchar(80)" if change == "existing_edit" else "varchar(100)",
+                False,
+                False,
+            ),
         ),
         indexes=("PRIMARY", row["name"]),
-        constraints_verified=True, uniqueness_verified=True,
+        constraints_verified=True,
+        uniqueness_verified=True,
         foreign_keys=() if change == "missing_fk" else (("owner_id", "br05_member", "id"),),
-        foreign_key_actions=() if change == "missing_fk" else (("owner_id", "RESTRICT", "RESTRICT"),),
+        foreign_key_actions=()
+        if change == "missing_fk"
+        else (("owner_id", "RESTRICT", "RESTRICT"),),
     )
 
     def inspect(connection, name):
@@ -309,8 +328,12 @@ def test_mysql_plain_addition_preserves_only_verified_fk_index(monkeypatch, chan
     monkeypatch.setattr(schema_planning, "inspect_table", inspect)
     connection = SimpleNamespace(dialect="mysql", fetch_all=fetch_all)
     if accepted:
-        proposal = reviewer.review_server_model_changes(connection, (Member, Note), "default", "verified")
-        assert proposal.operations == ({"kind": "add_column", "table": "br05_note", "column": "priority"},)
+        proposal = reviewer.review_server_model_changes(
+            connection, (Member, Note), "default", "verified"
+        )
+        assert proposal.operations == (
+            {"kind": "add_column", "table": "br05_note", "column": "priority"},
+        )
         assert proposal.statements == ("ALTER TABLE `br05_note` ADD COLUMN `priority` BIGINT",)
     else:
         with pytest.raises(ValueError, match="verified physical schema metadata"):

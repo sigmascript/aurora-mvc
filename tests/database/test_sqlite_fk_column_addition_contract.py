@@ -234,9 +234,14 @@ def test_default_can_be_removed_without_rewriting_existing_rows(tmp_path, monkey
     assert "UP_TO_DATE" in capsys.readouterr().out
 
 
-@pytest.mark.parametrize("nullable,populated,expected", [
-    (True, True, 2), (False, False, 2), (False, True, 3),
-])
+@pytest.mark.parametrize(
+    "nullable,populated,expected",
+    [
+        (True, True, 2),
+        (False, False, 2),
+        (False, True, 3),
+    ],
+)
 def test_new_referenced_column_readiness_matches_migration(
     tmp_path, monkeypatch, nullable, populated, expected
 ):
@@ -262,7 +267,9 @@ def test_new_referenced_column_readiness_matches_migration(
     with sqlite3.connect(database) as db:
         assert db.execute("PRAGMA foreign_key_check").fetchall() == []
         assert any(row[3] == "visits" for row in db.execute("PRAGMA foreign_key_list(messages)"))
-        assert db.execute("SELECT title FROM messages").fetchall() == ([("keep",)] if populated else [])
+        assert db.execute("SELECT title FROM messages").fetchall() == (
+            [("keep",)] if populated else []
+        )
         assert db.execute("SELECT count(*) FROM __migrations__").fetchone() == (2,)
         read_history(db, tmp_path, database)
     assert main(["db", "check"]) == 0

@@ -16,7 +16,7 @@ from aurora.core.project_policy import project_is_production
 
 from .constraints import _verify_simple_constraints
 from .foreign_keys import _foreign_key_dependency
-from .migration_coordination import _PG_LOCK_KEY, migration_lock
+from .migration_coordination import _PG_LOCK_KEY, migration_lock, rollback_sqlite_migration
 from .migration_history import history_table, read_history
 from .migration_review import _add_column_clause
 from .migration_timeline import (
@@ -1508,8 +1508,8 @@ def sqlite_migrate_column_removal(raw, root, db_file, models, title, reviewed, *
         path = _new_record(raw, root, db_file, models, title, warnings)
         raw.commit()
     except BaseException:
-        raw.rollback()
-        if path is not None:
+        rolled_back = rollback_sqlite_migration(raw)
+        if rolled_back and path is not None:
             path.unlink(missing_ok=True)
         raise
     return path

@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 
 from aurora.core.project_policy import project_is_production
 
-from .migration_coordination import _PG_LOCK_KEY, migration_lock
+from .migration_coordination import _PG_LOCK_KEY, migration_lock, rollback_sqlite_migration
 from .migration_history import (
     LEGACY_TABLE,
     TABLE,
@@ -163,12 +163,18 @@ def execute_server_forward_init(
             identity = identity_fn(connection, parsed)
             if (
                 identity != expected_identity
-                or (digest_fn(ordered, alias, identity, integrated_sessions=True)
-                    if integrated_sessions else digest_fn(ordered, alias, identity)) != expected_approval
+                or (
+                    digest_fn(ordered, alias, identity, integrated_sessions=True)
+                    if integrated_sessions
+                    else digest_fn(ordered, alias, identity)
+                )
+                != expected_approval
             ):
                 raise RuntimeError("Server identity or reviewed schema changed")
             if integrated_sessions:
-                snapshot_path = _initialize_locked(connection, ordered, root, alias, title, integrated_sessions=True)
+                snapshot_path = _initialize_locked(
+                    connection, ordered, root, alias, title, integrated_sessions=True
+                )
             else:
                 snapshot_path = _initialize_locked(connection, ordered, root, alias, title)
     else:
@@ -176,12 +182,18 @@ def execute_server_forward_init(
             identity = identity_fn(connection, parsed)
             if (
                 identity != expected_identity
-                or (digest_fn(ordered, alias, identity, integrated_sessions=True)
-                    if integrated_sessions else digest_fn(ordered, alias, identity)) != expected_approval
+                or (
+                    digest_fn(ordered, alias, identity, integrated_sessions=True)
+                    if integrated_sessions
+                    else digest_fn(ordered, alias, identity)
+                )
+                != expected_approval
             ):
                 raise RuntimeError("Server identity or reviewed schema changed")
             if integrated_sessions:
-                snapshot_path = _initialize_locked(connection, ordered, root, alias, title, integrated_sessions=True)
+                snapshot_path = _initialize_locked(
+                    connection, ordered, root, alias, title, integrated_sessions=True
+                )
             else:
                 snapshot_path = _initialize_locked(connection, ordered, root, alias, title)
     return snapshot_path
@@ -384,7 +396,8 @@ def sqlite_initialize(raw, root, db_file, models, title, *, integrated_sessions=
         '"snapshot" TEXT NOT NULL, "date" TEXT NOT NULL, "warnings" TEXT)'
     )
     if any(
-        m.__table_name__ in (TABLE, LEGACY_TABLE, BACKUP_TABLE) or m.__table_name__ in _OLD
+        m.__table_name__ in (TABLE, LEGACY_TABLE, BACKUP_TABLE)
+        or m.__table_name__ in _OLD
         or m.__table_name__.casefold() == "__sessions__"
         for m in models
     ):
@@ -414,8 +427,8 @@ def sqlite_initialize(raw, root, db_file, models, title, *, integrated_sessions=
         path = _new_record(raw, root, db_file, models, title)
         raw.commit()
     except BaseException:
-        raw.rollback()
-        if path is not None:
+        rolled_back = rollback_sqlite_migration(raw)
+        if rolled_back and path is not None:
             path.unlink(missing_ok=True)
         raise
     return path
@@ -449,7 +462,10 @@ def sqlite_provision_sessions(raw, root, db_file, models, *, confirm=False):
     try:
         raw.execute("BEGIN IMMEDIATE")
         records, previous = sqlite_read_history(raw, root, db_file)
-        if previous["models"] != schema_snapshot(*models, dialect="sqlite", allow_v2=True)["tables"]:
+        if (
+            previous["models"]
+            != schema_snapshot(*models, dialect="sqlite", allow_v2=True)["tables"]
+        ):
             raise RuntimeError("Application models differ from verified migration history")
         matches_models_with_indexes(raw, models)
         if _sqlite_session_table(raw):
@@ -467,7 +483,9 @@ def sqlite_provision_sessions(raw, root, db_file, models, *, confirm=False):
     return True
 
 
-def provision_server_sessions(connection, root, alias, models, *, parsed, expected_identity, confirm=False):
+def provision_server_sessions(
+    connection, root, alias, models, *, parsed, expected_identity, confirm=False
+):
     """Provision a verified internal store without rewriting application history."""
     from .cli_init import _preflight, _unsafe_warnings
     from .connections import _mysql_database_identity, _postgres_database_identity
@@ -491,17 +509,24 @@ def provision_server_sessions(connection, root, alias, models, *, parsed, expect
         original = read_history(connection, root, alias)
         try:
             connection.execute_write(_SERVER_SESSION_DDL[dialect])
-            if not _server_session_table(connection) or read_history(connection, root, alias) != original:
+            if (
+                not _server_session_table(connection)
+                or read_history(connection, root, alias) != original
+            ):
                 raise RuntimeError("Session schema or application history verification failed")
         except Exception as error:
             if dialect == "mysql":
-                raise RuntimeError("MySQL session provisioning outcome uncertain; inspect before retrying") from error
+                raise RuntimeError(
+                    "MySQL session provisioning outcome uncertain; inspect before retrying"
+                ) from error
             raise
         return True
 
     if dialect == "postgresql":
         with connection.transaction():
-            row = connection.fetch_first("SELECT pg_try_advisory_xact_lock(:key) AS acquired", {"key": _PG_LOCK_KEY})
+            row = connection.fetch_first(
+                "SELECT pg_try_advisory_xact_lock(:key) AS acquired", {"key": _PG_LOCK_KEY}
+            )
             if not row or row["acquired"] is not True:
                 raise RuntimeError("PostgreSQL migration lock unavailable")
             return provision_locked()

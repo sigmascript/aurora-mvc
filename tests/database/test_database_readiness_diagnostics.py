@@ -247,12 +247,21 @@ def test_check_reports_pending_sessions_without_writes(tmp_path, monkeypatch, ca
     capsys.readouterr()
     database = tmp_path / "data.sqlite3"
     before = database.read_bytes()
-    (tmp_path / "aurora_config.json").write_text(json.dumps({
-        "production": False,
-        "default_database": "data",
-        "sessions": {"enabled": True, "backend": "integrated", "database": "data",
-                     "secure": False, "samesite": "Lax"},
-    }))
+    (tmp_path / "aurora_config.json").write_text(
+        json.dumps(
+            {
+                "production": False,
+                "default_database": "data",
+                "sessions": {
+                    "enabled": True,
+                    "backend": "integrated",
+                    "database": "data",
+                    "secure": False,
+                    "samesite": "Lax",
+                },
+            }
+        )
+    )
 
     assert main(["db", "check"]) == 0
     output = capsys.readouterr().out
@@ -310,9 +319,9 @@ def test_server_check_distinguishes_missing_from_authentication(
 
     _mvc_models(tmp_path, relationship=False)
     monkeypatch.chdir(tmp_path)
-    (tmp_path / "aurora_databases.json").write_text(json.dumps({
-        "databases": {"data": {"engine": "mysql", "username": "app"}}
-    }))
+    (tmp_path / "aurora_databases.json").write_text(
+        json.dumps({"databases": {"data": {"engine": "mysql", "username": "app"}}})
+    )
     driver_error = type("OperationalError", (Exception,), {"__module__": "pymysql.err"})
 
     def fail(*args):

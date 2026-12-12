@@ -91,3 +91,11 @@ def test_pytest_fixture_scope_is_explicit():
         metadata["tool"]["pytest"]["ini_options"]["asyncio_default_fixture_loop_scope"]
         == "function"
     )
+
+
+def test_dependency_security_floors():
+    """Exclude dependency versions affected by the reviewed security advisories."""
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    assert project["dependencies"] == ["Jinja2>=3.1.6"]
+    assert project["optional-dependencies"]["mysql"] == ["PyMySQL>=1.1.1,<2"]
+    assert "h11>=0.16.0" in project["optional-dependencies"]["dev"]

@@ -15,7 +15,7 @@ from uuid import uuid4
 
 from aurora.core.project_policy import project_is_production
 
-from .migration_coordination import _PG_LOCK_KEY, migration_lock
+from .migration_coordination import _PG_LOCK_KEY, migration_lock, rollback_sqlite_migration
 from .migration_timeline import (
     complete_server_initial,
     complete_server_successor,
@@ -1116,8 +1116,8 @@ def sqlite_migrate_mixed_table_transition(
         raw.commit()
 
     except BaseException:
-        raw.rollback()
-        if snapshot_path is not None:
+        rolled_back = rollback_sqlite_migration(raw)
+        if rolled_back and snapshot_path is not None:
             snapshot_path.unlink(missing_ok=True)
         raise
 
@@ -1171,8 +1171,8 @@ def sqlite_migrate_table_removal(
         snapshot_path = _new_record(raw, root, db_file, models, title, warnings)
         raw.commit()
     except BaseException:
-        raw.rollback()
-        if snapshot_path is not None:
+        rolled_back = rollback_sqlite_migration(raw)
+        if rolled_back and snapshot_path is not None:
             snapshot_path.unlink(missing_ok=True)
         raise
     return snapshot_path

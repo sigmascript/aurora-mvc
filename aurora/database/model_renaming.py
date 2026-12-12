@@ -20,7 +20,7 @@ from urllib.parse import urlsplit
 
 from aurora.core.project_policy import project_is_production
 
-from .migration_coordination import _PG_LOCK_KEY, migration_lock
+from .migration_coordination import _PG_LOCK_KEY, migration_lock, rollback_sqlite_migration
 from .migration_history import history_table, read_history
 from .migration_review import _fingerprint
 from .migration_timeline import inspect_native_history
@@ -824,10 +824,10 @@ def sqlite_apply_explicit_rename(
         path = _new_record(raw, root, db_file, models, title)
         raw.commit()
     except BaseException:
-        raw.rollback()
-        if path is not None:
+        rolled_back = rollback_sqlite_migration(raw)
+        if rolled_back and path is not None:
             path.unlink(missing_ok=True)
-        if locals().get("applied"):
+        if rolled_back and locals().get("applied"):
             from .model_renaming import restore_source_changes
 
             restore_source_changes(applied)

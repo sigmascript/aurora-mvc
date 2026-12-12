@@ -273,7 +273,7 @@ Aurora assigns a new managed backup identifier and keeps migration backups separ
 - Migration histories and snapshots belong to their exact configured database. Selecting another default never moves or merges them.
 - PostgreSQL supports transactional rollback for eligible reviewed DDL.
 - MySQL DDL can commit before a later history step fails. If Aurora reports an uncertain outcome, inspect the physical schema and history. **Do not blindly rerun** the migration. There is no public interrupted-migration recovery flag.
-- SQLite must preserve its physical integrity, foreign keys, and verified predecessor history when changing schema.
+- SQLite must preserve its physical integrity, foreign keys, and verified predecessor history when changing schema. After an interrupted initialization or migration, do not assume that the transaction rolled back. Aurora removes a newly written migration snapshot only after confirming rollback; if the commit outcome is uncertain, it preserves the snapshot and any applied model-source rename changes. Inspect the physical schema and run `aurora db check` and `aurora db history` for the same database before deciding whether another operation is safe. A snapshot records schema evidence; it does not restore lost data.
 - Unknown schema drift, unsupported dependencies, or conflicting evidence are reasons to stop and investigate.
 
 Start with your database's [CLI commands](cli.md) and the current `aurora db COMMAND --help`. For complete model declarations and backend-specific examples, use the reference on [auroramvc.com](https://auroramvc.com).
