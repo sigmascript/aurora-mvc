@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import subprocess
 import tarfile
 import urllib.request
 from email.parser import BytesParser
@@ -20,7 +21,16 @@ def verify(version, directory, public=False):
     (sdist,) = [p for p in files if p.name.endswith(".tar.gz")]
     if len(files) != 2:
         raise ValueError("Expected exactly one wheel and one sdist")
-    modules = {str(p): p.read_bytes() for p in Path("aurora").rglob("*.py")}
+    names = (
+        subprocess.check_output(["git", "ls-tree", "-r", "--name-only", "-z", "HEAD", "aurora/"])
+        .decode("utf-8")
+        .split("\0")
+    )
+    modules = {
+        name: subprocess.check_output(["git", "show", f"HEAD:{name}"])
+        for name in names
+        if name.endswith(".py")
+    }
     with ZipFile(wheel) as archive:
         actual = {
             name: archive.read(name)

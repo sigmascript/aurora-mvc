@@ -126,8 +126,14 @@ jobs:
           notes=(changelog/"$VERSION"-*.md)
           test "${#notes[@]}" = 1
           test -f "${notes[0]}"
+      - name: Isolate publication files
+        run: |
+          mkdir publish-dist
+          cp dist/*.whl dist/*.tar.gz publish-dist/
       - name: Publish to PyPI
         uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: publish-dist/
       - name: Verify public PyPI files
         run: python scripts/verify_release.py "$VERSION" dist --public
       - name: Create immutable tag and GitHub release
